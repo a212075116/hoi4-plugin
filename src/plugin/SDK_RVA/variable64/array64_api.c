@@ -184,8 +184,10 @@ int Array64_DecodeBlockTarget(void* self, void* ctx, unsigned int offset, void**
     if (outIsCount) *outIsCount = 0;
     if (!a64_image() || !self || !ctx || !outContainer || !outName || outNameCap < 2) return 0;
     d = (unsigned char*)self + offset;
-    if (!ConsoleCmd_IsReadable(d, 208) || !d[8] || d[9] || d[10] || d[11] || d[14]
+    if (!ConsoleCmd_IsReadable(d, 208) || !d[8] || d[9] || d[10] || d[11]
         || *(void**)(d + A64_SELECTOR_A) || *(void**)(d + A64_SELECTOR_B)) return 0;
+    selector = *(void**)(d + A64_SELECTOR);
+    if (d[14] && selector != NULL) return 0;
     len = *(unsigned long long*)(d + A64_TEXT + 16);
     cap = *(unsigned long long*)(d + A64_TEXT + 24);
     text = cap <= 15 ? d + A64_TEXT : *(unsigned char**)(d + A64_TEXT);
@@ -193,10 +195,24 @@ int Array64_DecodeBlockTarget(void* self, void* ctx, unsigned int offset, void**
         || text[len] || memchr(text, 0, (size_t)len)) return 0;
     memcpy(outName, text, (size_t)len);
     outName[len] = 0;
+    if (selector == NULL && NativeAdapter_RegistryReady()) {
+        unsigned int flagsOff = NativeAdapter_Field(NFL_PARAM_FLAGS);
+        int hasScopePrefix = (flagsOff != 0 && *(int*)(d + flagsOff) != 0);
+        if (d[14] || !hasScopePrefix) {
+            typedef void* (__fastcall *TempFn)(void);
+            void* temp = ((TempFn)(a64_image() + NativeAdapter_RegistryRva(NS_TEMPORARY)))();
+            long long dummy = 0;
+            if (temp != NULL && ConsoleCmd_IsReadable(temp, 56)
+                && (d[14] || na_lookup(temp, outName, &dummy) == 1)) {
+                *outContainer = temp;
+                return 1;
+            }
+            if (d[14]) return 0;
+        }
+    }
     *outContainer = ((A64Resolve)(a64_image() + NativeAdapter_RegistryRva(NS_CONTAINER)))(
         d, ctx, &a, &b, &extra[0], &extra[1], &extra[2], &extra[3], &extra[4], &extra[5]);
     if (!*outContainer || !ConsoleCmd_IsReadable(*outContainer, 56)) return 0;
-    selector = *(void**)(d + A64_SELECTOR);
     if (selector) {
         typedef long long* (__fastcall *ParamFn)(void*, long long*, void*, void*, unsigned char);
         if (outHasIndex) *outHasIndex = 1;

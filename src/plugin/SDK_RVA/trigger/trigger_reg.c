@@ -257,20 +257,25 @@ int Trigger_ReadRawParameter(void* self, const TriggerScopeView* scope, unsigned
     descriptor = (unsigned char*)self + offset;
     if (!NativeMemory_IsReadable(descriptor, 208) || !descriptor[8]) return 0;
     if (!descriptor[9] && !descriptor[10] && !descriptor[11] && *(void**)(descriptor + TRG_PARAM_SELECTOR_A) == NULL
-        && *(void**)(descriptor + TRG_PARAM_SELECTOR) == NULL && *(void**)(descriptor + TRG_PARAM_SELECTOR_B) == NULL
-        && !Trigger_HasTemporaryOperand(descriptor, scope->nativeContext)) {
+        && *(void**)(descriptor + TRG_PARAM_SELECTOR) == NULL && *(void**)(descriptor + TRG_PARAM_SELECTOR_B) == NULL) {
         unsigned char* text = descriptor + TRG_PARAM_TEXT;
         unsigned long long size = *(unsigned long long*)(text + 16);
         unsigned long long cap = *(unsigned long long*)(text + 24);
         const char* name = cap <= 15 ? (const char*)text : *(const char**)text;
         if (size > 0 && size <= 33 && size <= cap && NativeMemory_IsReadable(name, (size_t)size + 1)
             && name[size] == 0 && memchr(name, 0, (size_t)size) == NULL) {
-            int a = 0, b = 0;
-            void* extra[6] = {0};
-            void* container = ((ContainerFn)(img + NativeAdapter_RegistryRva(NS_CONTAINER)))(descriptor, scope->nativeContext,
-                &a, &b, &extra[0], &extra[1], &extra[2], &extra[3], &extra[4], &extra[5]);
-            if (!Trigger_HasDynamicBinding(container, name, (size_t)size)
-                && Var64_ReadStoredContainerRaw(container, name, out)) return 1;
+            if (Trigger_HasTemporaryOperand(descriptor, scope->nativeContext)) {
+                typedef void* (__fastcall *TemporaryFn)(void);
+                void* temporary = ((TemporaryFn)(img + NativeAdapter_RegistryRva(NS_TEMPORARY)))();
+                if (temporary != NULL && Var64_ReadStoredContainerRaw(temporary, name, out)) return 1;
+            } else {
+                int a = 0, b = 0;
+                void* extra[6] = {0};
+                void* container = ((ContainerFn)(img + NativeAdapter_RegistryRva(NS_CONTAINER)))(descriptor, scope->nativeContext,
+                    &a, &b, &extra[0], &extra[1], &extra[2], &extra[3], &extra[4], &extra[5]);
+                if (!Trigger_HasDynamicBinding(container, name, (size_t)size)
+                    && Var64_ReadStoredContainerRaw(container, name, out)) return 1;
+            }
         }
     }
     *out = 0;

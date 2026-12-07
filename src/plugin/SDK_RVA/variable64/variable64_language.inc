@@ -48,6 +48,25 @@ static void* __fastcall Var64_VarTextBridgeDetour(void* ctx, const char* text,
     if (n == 0 || n > VAR64_NAME_LIMIT) {
         return g_var64OrigVarTextHandler(ctx, text, textEnd, out, depth);
     }
+    if (strchr(name, '.') == NULL && strchr(name, ':') == NULL) {
+        void* temp = Var64_TempContainer();
+        if (temp != NULL && Var64_LookupInScope(temp, name, NULL)) {
+            long long rawTemp = 0;
+            if (!Var64_ReadStoredIn(temp, name, &rawTemp)) {
+                return g_var64OrigVarTextHandler(ctx, text, textEnd, out, depth);
+            }
+            for (p = text; p < textEnd; ++p) {
+                if (*p == '|') { spec = p + 1; break; }
+            }
+            Var64_ParseTextFormat(spec, textEnd, &fmt);
+            vInt = rawTemp / VAR64_FRAC_SCALE;
+            vFrac = rawTemp % VAR64_FRAC_SCALE;
+            Var64_BuildFormattedText(&fmt, vInt, vFrac, formatted, sizeof(formatted));
+            Var64_LangAppendText(out, formatted, (int)strlen(formatted));
+            Plugin_Log("[v64lang] [temp:%s] int=%lld frac=%lld -> [%s]", name, vInt, vFrac, formatted);
+            return out;
+        }
+    }
     memcpy(hiName, name, n);
     memcpy(hiName + n, VAR64_HIGH_SUFFIX, sizeof(VAR64_HIGH_SUFFIX));
     memcpy(fracName, name, n);

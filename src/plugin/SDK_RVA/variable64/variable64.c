@@ -43,6 +43,9 @@ typedef void* (__fastcall *Var64LookupFn)(void* scopedVar, void* ctx, void* a3);
 #define VAR64_PARAM_TEXT   NativeAdapter_Field(NFL_PARAM_TEXT)
 #define VAR64_PARAM_SELECTOR_A NativeAdapter_Field(NFL_PARAM_SELECTOR_A)
 #define VAR64_PARAM_SELECTOR   NativeAdapter_Field(NFL_PARAM_SELECTOR)
+#define VAR64_PARAM_SELECTOR_B NativeAdapter_Field(NFL_PARAM_SELECTOR_B)
+#define VAR64_PARAM_FLAGS      NativeAdapter_Field(NFL_PARAM_FLAGS)
+#define VAR64_VARIANT_TAG_OFF  (VAR64_PARAM_SECOND + 0xD0u)
 #define RVA_GAMESTATE_GLOBAL   NativeAdapter_Symbol(NSY_GAMESTATE)
 #define RVA_APP_GLOBAL         NativeAdapter_Symbol(NSY_APP)
 #define RVA_SAVEINFO_INIT      NativeAdapter_Symbol(NSY_SAVEINFO_INIT)
@@ -363,11 +366,27 @@ static unsigned char* Var64_ResolveAddressByName(void* self, void* ctx, const ch
 #define RVA_VAR_SUB_EXEC     NativeAdapter_Symbol(NSY_VAR_SUB_EXEC)
 #define RVA_VAR_MUL_EXEC     NativeAdapter_Symbol(NSY_VAR_MUL_EXEC)
 #define RVA_VAR_DIV_EXEC     NativeAdapter_Symbol(NSY_VAR_DIV_EXEC)
-#define RVA_VAR_ROUND_EXEC   NativeAdapter_Symbol(NSY_VAR_ROUND_EXEC)
-#define RVA_VAR_MODULO_EXEC  NativeAdapter_Symbol(NSY_VAR_MODULO_EXEC)
-#define RVA_VAR_CHECK_EVAL   NativeAdapter_Symbol(NSY_VAR_CHECK_EVAL)
-#define VAR64_MOD_TARGET_OFF (VAR64_SUBOBJ_OFF + 0x20u)
-#define VAR64_MOD_VALUE_OFF  (VAR64_SUBOBJ_OFF + 0xF0u)
+#define RVA_VAR_ROUND_EXEC       NativeAdapter_Symbol(NSY_VAR_ROUND_EXEC)
+#define RVA_VAR_MODULO_EXEC      NativeAdapter_Symbol(NSY_VAR_MODULO_EXEC)
+#define RVA_VAR_CHECK_EVAL       NativeAdapter_Symbol(NSY_VAR_CHECK_EVAL)
+#define RVA_VAR_TEMP_SET_EXEC    NativeAdapter_Symbol(NSY_VAR_TEMP_SET_EXEC)
+#define RVA_VAR_TEMP_ADD_EXEC    NativeAdapter_Symbol(NSY_VAR_TEMP_ADD_EXEC)
+#define RVA_VAR_TEMP_SUB_EXEC    NativeAdapter_Symbol(NSY_VAR_TEMP_SUB_EXEC)
+#define RVA_VAR_TEMP_MUL_EXEC    NativeAdapter_Symbol(NSY_VAR_TEMP_MUL_EXEC)
+#define RVA_VAR_TEMP_DIV_EXEC    NativeAdapter_Symbol(NSY_VAR_TEMP_DIV_EXEC)
+#define RVA_VAR_TEMP_CLAMP_EXEC  NativeAdapter_Symbol(NSY_VAR_TEMP_CLAMP_EXEC)
+#define RVA_VAR_TEMP_ROUND_EXEC  NativeAdapter_Symbol(NSY_VAR_TEMP_ROUND_EXEC)
+#define RVA_VAR_TEMP_MODULO_EXEC NativeAdapter_Symbol(NSY_VAR_TEMP_MODULO_EXEC)
+#define RVA_VAR_TEMP_SET_EVAL    NativeAdapter_Symbol(NSY_VAR_TEMP_SET_EVAL)
+#define RVA_VAR_TEMP_ADD_EVAL    NativeAdapter_Symbol(NSY_VAR_TEMP_ADD_EVAL)
+#define RVA_VAR_TEMP_SUB_EVAL    NativeAdapter_Symbol(NSY_VAR_TEMP_SUB_EVAL)
+#define RVA_VAR_TEMP_MUL_EVAL    NativeAdapter_Symbol(NSY_VAR_TEMP_MUL_EVAL)
+#define RVA_VAR_TEMP_DIV_EVAL    NativeAdapter_Symbol(NSY_VAR_TEMP_DIV_EVAL)
+#define RVA_VAR_TEMP_CLAMP_EVAL  NativeAdapter_Symbol(NSY_VAR_TEMP_CLAMP_EVAL)
+#define RVA_VAR_TEMP_ROUND_EVAL  NativeAdapter_Symbol(NSY_VAR_TEMP_ROUND_EVAL)
+#define RVA_VAR_TEMP_MODULO_EVAL NativeAdapter_Symbol(NSY_VAR_TEMP_MODULO_EVAL)
+#define VAR64_MOD_TARGET_OFF     (VAR64_SUBOBJ_OFF + 0x20u)
+#define VAR64_MOD_VALUE_OFF      (VAR64_SUBOBJ_OFF + 0xF0u)
 
 static int Var64_IsStored64(void* self, void* ctx, const char* name);
 static void Var64_ResetDebtForSet(void* self, void* ctx, const char* name);
@@ -750,6 +769,71 @@ static int Var64_IsStored64(void* self, void* ctx, const char* name)
 }
 
 extern int as_native_put(void* c, const char* key, long long raw);
+extern int as_native_erase(void* c, const char* key);
+
+static void* Var64_TempContainer(void)
+{
+    unsigned char* img = Var64_Image();
+    typedef void* (__fastcall *TempFn)(void);
+    if (img == NULL || !NativeAdapter_RegistryReady()) return NULL;
+    if (!ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_TEMPORARY), 16)) return NULL;
+    return ((TempFn)(img + NativeAdapter_RegistryRva(NS_TEMPORARY)))();
+}
+
+static int Var64_IsOutOfInt32Range(long long raw)
+{
+    long long vInt = raw / VAR64_FRAC_SCALE;
+    return vInt < VAR64_INT32_MIN || vInt > VAR64_INT32_MAX;
+}
+
+static int Var64_IsVariantParam0(void* self)
+{
+    unsigned char* p = (unsigned char*)self;
+    if (p == NULL || !ConsoleCmd_IsReadable(p + VAR64_VARIANT_TAG_OFF, 1)) return 0;
+    return *(unsigned char*)(p + VAR64_VARIANT_TAG_OFF) == 0;
+}
+
+static int Var64_WriteTempSplit64(void* temp, const char* name, long long rawValue)
+{
+    long long vInt;
+    long long vFrac;
+    unsigned long long u;
+    int lo;
+    int hi;
+    char hiName[48];
+    char fracName[48];
+
+    if (temp == NULL || name == NULL || name[0] == 0) return 0;
+    if (!NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_MakeHighPartName(name, hiName, sizeof(hiName))) return 0;
+    if (!Var64_MakeFracPartName(name, fracName, sizeof(fracName))) return 0;
+    if (rawValue > VAR64_TRUE_CLAMP) rawValue = VAR64_TRUE_CLAMP;
+    if (rawValue < -VAR64_TRUE_CLAMP) rawValue = -VAR64_TRUE_CLAMP;
+
+    vInt = rawValue / VAR64_FRAC_SCALE;
+    vFrac = rawValue % VAR64_FRAC_SCALE;
+    u = (unsigned long long)vInt;
+    lo = (int)(unsigned int)(u & 0xFFFFFFFFu);
+    hi = (int)(unsigned int)((u >> 32) & 0xFFFFFFFFu);
+
+    if (!as_native_put(temp, name, (long long)lo * VAR64_SLOT_SCALE)) return 0;
+    if (!as_native_put(temp, hiName, (long long)hi * VAR64_SLOT_SCALE)) return 0;
+    if (!as_native_put(temp, fracName, (vFrac + VAR64_FRAC_BIAS) * VAR64_SLOT_SCALE)) return 0;
+    return 1;
+}
+
+static void Var64_ClearTempSplit64(void* temp, const char* name)
+{
+    char hiName[48];
+    char fracName[48];
+    if (temp == NULL || name == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return;
+    if (Var64_MakeHighPartName(name, hiName, sizeof(hiName)) && Var64_LookupInScope(temp, hiName, NULL)) {
+        if (!as_native_erase(temp, hiName)) as_native_put(temp, hiName, 0);
+    }
+    if (Var64_MakeFracPartName(name, fracName, sizeof(fracName)) && Var64_LookupInScope(temp, fracName, NULL)) {
+        if (!as_native_erase(temp, fracName)) as_native_put(temp, fracName, 0);
+    }
+}
 
 int Var64_ReadStoredContainerRaw(void* container, const char* name, long long* out)
 {
@@ -825,10 +909,13 @@ static int Var64_ReadOperandNameAt(void* self, unsigned int paramOff,
 
     if (out == NULL || outSize < 8) return 0;
     out[0] = 0;
-    if (VAR64_PARAM_TEXT == 0 || !ConsoleCmd_IsReadable(pd, 10) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_TEXT, 32)
+    if (VAR64_PARAM_TEXT == 0 || !ConsoleCmd_IsReadable(pd, 16) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_TEXT, 32)
         || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR_A, 8) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR, 8)
         || *(void**)(pd + VAR64_PARAM_SELECTOR_A) != NULL || *(void**)(pd + VAR64_PARAM_SELECTOR) != NULL) return 0;
-    if (*(unsigned char*)(pd + 9) != 0) return 0;
+    if (VAR64_PARAM_SELECTOR_B != 0
+        && (!ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR_B, 8)
+            || *(void**)(pd + VAR64_PARAM_SELECTOR_B) != NULL)) return 0;
+    if (!pd[8] || pd[9] || pd[10] || pd[11]) return 0;
     size = *(unsigned long long*)(pd + VAR64_PARAM_TEXT + 16);
     cap = *(unsigned long long*)(pd + VAR64_PARAM_TEXT + 24);
     if (size == 0 || size >= outSize) return 0;
@@ -846,8 +933,28 @@ static int Var64_ReadOperandName(void* self, char* out, unsigned int outSize)
 
 static int Var64_ReadStoredOperandAt(void* self, void* ctx, unsigned int offset, long long* out)
 {
+    unsigned char* pd;
     char name[40];
+    unsigned int flagsOff = VAR64_PARAM_FLAGS;
+    int explicitTemp;
+    int hasScopePrefix;
+    void* temp;
+
+    if (self == NULL || ctx == NULL) return 0;
+    pd = (unsigned char*)self + offset;
+    if (!ConsoleCmd_IsReadable(pd, 208)) return 0;
     if (!Var64_ReadOperandNameAt(self, offset, name, sizeof(name))) return 0;
+    explicitTemp = pd[14] != 0;
+    hasScopePrefix = (flagsOff != 0 && *(int*)(pd + flagsOff) != 0);
+    if (explicitTemp || !hasScopePrefix) {
+        temp = Var64_TempContainer();
+        if (temp != NULL) {
+            if (Var64_ReadStoredIn(temp, name, out)) return 1;
+            if (explicitTemp || Var64_LookupInScope(temp, name, NULL)) return 0;
+        } else if (explicitTemp) {
+            return 0;
+        }
+    }
     return Var64_ReadStoredIn(Var64_ContainerAt(self, ctx, offset), name, out);
 }
 
@@ -919,6 +1026,7 @@ static int Var64_TryDebtArithmetic(void* self, void* ctx, int op, const char* op
     int hasDebt;
 
     if (img == NULL || self == NULL || ctx == NULL) return 0;
+    if (!Var64_IsVariantParam0(self)) return 0;
     if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
     targetIs64 = Var64_IsStored64(self, ctx, name);
     hasDebt = Var64_FindDebt(self, ctx, name) != NULL;
@@ -929,13 +1037,13 @@ static int Var64_TryDebtArithmetic(void* self, void* ctx, int op, const char* op
         void* container = Var64_Container(self, ctx);
         long long resInt;
         if (container == NULL) return 0;
-        if (!Var64_LookupInScope(container, name, &currentRaw)) return 0;
+        if (!Var64_LookupInScope(container, name, &currentRaw)) currentRaw = 0;
         if (!Var64_ReadOperandLiteral(self, &operandRaw)) {
             if (!Var64_ReadParamValue(self, ctx, VAR64_PARAM_SECOND, VAR64_PARAM_SECOND + 8u, &operandRaw)) return 0;
         }
         if (!Var64_CalculateRaw(currentRaw, operandRaw, op, &result)) return 0;
         resInt = result / VAR64_FRAC_SCALE;
-        if (resInt >= VAR64_INT32_MIN && resInt <= VAR64_INT32_MAX) return 0;
+        if (resInt >= VAR64_INT32_MIN && resInt <= VAR64_INT32_MAX && !Var64_IsOutOfInt32Range(operandRaw)) return 0;
         addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL);
         if (addr == NULL) return 0;
         Var64_WriteTrueRaw(self, ctx, name, addr, result);
@@ -975,6 +1083,7 @@ static int Var64_TryArithmetic(void* self, void* ctx, int op, const char* opName
     long long rFrac;
 
     if (self == NULL || ctx == NULL) return 0;
+    if (!Var64_IsVariantParam0(self)) return 0;
     if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
     if (!Var64_IsStored64(self, ctx, name)) return 0;
     if (!Var64_ResolveGameVariableEx(self, ctx, &operandRaw, &addr, name, sizeof(name), 0)) return 0;
@@ -1089,6 +1198,22 @@ static Var64GameSetExecFn g_var64OrigRoundExec = NULL;
 static Var64GameSetExecFn g_var64OrigModuloExec = NULL;
 typedef unsigned char (__fastcall *Var64CheckEvalFn)(void* self, void* ctx);
 static Var64CheckEvalFn g_var64OrigCheckExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempSetExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempAddExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempSubExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempMulExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempDivExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempClampExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempRoundExec = NULL;
+static Var64GameSetExecFn g_var64OrigTempModuloExec = NULL;
+static Var64CheckEvalFn g_var64OrigTempSetEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempAddEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempSubEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempMulEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempDivEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempClampEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempRoundEval = NULL;
+static Var64CheckEvalFn g_var64OrigTempModuloEval = NULL;
 
 static long long __fastcall Var64_RoundDetour(void* self, void* ctx)
 {
@@ -1134,6 +1259,7 @@ static long long __fastcall Var64_ModuloDetour(void* self, void* ctx)
     long long resRaw;
     int targetIs64;
     int modIs64;
+    int modBigLit;
 
     if (img == NULL || self == NULL || ctx == NULL) goto vanilla;
     if (!Var64_ReadNameAt(self, VAR64_MOD_TARGET_OFF, name, sizeof(name))) goto vanilla;
@@ -1141,12 +1267,14 @@ static long long __fastcall Var64_ModuloDetour(void* self, void* ctx)
     if (container == NULL) goto vanilla;
     targetIs64 = Var64_ReadStoredIn(container, name, &curRaw);
     modIs64 = Var64_ReadStoredOperandAt(self, ctx, VAR64_MOD_VALUE_OFF, &modRaw);
-    if (!targetIs64 && !modIs64) goto vanilla;
+    modBigLit = !modIs64 && Var64_ReadOperandLiteralAt(self, VAR64_MOD_VALUE_OFF, &modRaw)
+        && Var64_IsOutOfInt32Range(modRaw);
+    if (!targetIs64 && !modIs64 && !modBigLit) goto vanilla;
 
     addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_MOD_TARGET_OFF, ctx, NULL);
     if (addr == NULL || !ConsoleCmd_IsReadable(addr, 8)) goto vanilla;
     if (!targetIs64) curRaw = *(long long*)addr;
-    if (!modIs64) {
+    if (!modIs64 && !modBigLit) {
         if (!Var64_ReadParamValue(self, ctx, VAR64_MOD_VALUE_OFF, VAR64_MOD_VALUE_OFF + 8u, &modRaw)) goto vanilla;
     }
 
@@ -1241,7 +1369,9 @@ static long long __fastcall Var64_ClampDetour(void* self, void* ctx)
     if (haveMax) maxIs64 = Var64_ReadStoredOperandAt(self, ctx, 504u, &maxRaw);
 
     if (!Var64_IsStored64(self, ctx, name) && Var64_FindDebt(self, ctx, name) == NULL
-        && !minIs64 && !maxIs64) goto vanilla;
+        && !minIs64 && !maxIs64
+        && !(haveMin && Var64_IsOutOfInt32Range(minRaw))
+        && !(haveMax && Var64_IsOutOfInt32Range(maxRaw))) goto vanilla;
 
     addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((void*)((unsigned char*)self + VAR64_SUBOBJ_OFF), ctx, NULL);
     if (addr == NULL) goto vanilla;
@@ -1282,7 +1412,9 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
     if (g_var64OrigGameSetExec == NULL) return 0;
     haveName = Var64_ReadNameOnly(self, previousName, sizeof(previousName));
     was64 = haveName && Var64_IsStored64(self, ctx, previousName);
-    if (haveName && Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &rhs64)) {
+    if (haveName && Var64_IsVariantParam0(self)
+        && (Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &rhs64)
+            || (Var64_ReadOperandLiteral(self, &rhs64) && Var64_IsOutOfInt32Range(rhs64)))) {
         unsigned char* img = Var64_Image();
         unsigned char* addr = (img != NULL && ConsoleCmd_IsReadable(img + RVA_VAR_LOOKUP, 16))
             ? ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL)
@@ -1307,6 +1439,319 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
     if (was64) Var64_ClearHighPartAfterVanillaSet(self, ctx);
     if (haveName) Var64_ResetDebtForSet(self, ctx, previousName);
     return result;
+}
+
+static int Var64_TryTempSetPre(void* self, void* ctx, char* nameBuf, unsigned int nameBufSize, int* outWas64)
+{
+    void* temp;
+    long long rhs64 = 0;
+    int from64;
+    int bigLit;
+
+    if (outWas64 != NULL) *outWas64 = 0;
+    if (nameBuf != NULL && nameBufSize > 0) nameBuf[0] = 0;
+    if (self == NULL || ctx == NULL || nameBuf == NULL) return 0;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_ReadNameOnly(self, nameBuf, nameBufSize)) return 0;
+    if (outWas64 != NULL) *outWas64 = Var64_ReadStoredIn(temp, nameBuf, NULL);
+    if (!Var64_IsVariantParam0(self)) return 0;
+    from64 = Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &rhs64);
+    bigLit = !from64 && Var64_ReadOperandLiteral(self, &rhs64) && Var64_IsOutOfInt32Range(rhs64);
+    if (!from64 && !bigLit) return 0;
+    if (!Var64_IsOutOfInt32Range(rhs64)) {
+        if (!as_native_put(temp, nameBuf, rhs64)) return 0;
+        if (outWas64 != NULL && *outWas64) Var64_ClearTempSplit64(temp, nameBuf);
+        Plugin_Log("[var64] temp set %s stored 64-bit operand in 32-bit range", nameBuf);
+    } else {
+        if (!Var64_WriteTempSplit64(temp, nameBuf, rhs64)) return 0;
+        Plugin_Log("[var64] temp set %s promoted to 64-bit", nameBuf);
+    }
+    return 1;
+}
+
+static void Var64_TempSetPost(const char* name, int was64)
+{
+    void* temp;
+    long long afterRaw = 0;
+    if (name == NULL || name[0] == 0) return;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return;
+    if (was64) Var64_ClearTempSplit64(temp, name);
+    if (Var64_LookupInScope(temp, name, &afterRaw) && Var64_IsOutOfInt32Range(afterRaw)) {
+        Var64_WriteTempSplit64(temp, name, afterRaw);
+        Plugin_Log("[var64] temp set %s post-promoted to 64-bit", name);
+    }
+}
+
+static int Var64_TryTempArithmetic(void* self, void* ctx, int op, const char* opName)
+{
+    void* temp;
+    char name[40];
+    char shown[48];
+    long long currentRaw = 0;
+    long long operandRaw = 0;
+    long long result = 0;
+    int targetIs64;
+    int storedOperand;
+
+    if (self == NULL || ctx == NULL) return 0;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_IsVariantParam0(self)) return 0;
+    if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
+
+    targetIs64 = Var64_ReadStoredIn(temp, name, &currentRaw);
+    storedOperand = Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &operandRaw);
+    if (!storedOperand && !Var64_ReadOperandLiteral(self, &operandRaw)) {
+        if (!Var64_ReadParamValue(self, ctx, VAR64_PARAM_SECOND, VAR64_PARAM_SECOND + 8u, &operandRaw)) {
+            return targetIs64 ? 1 : 0;
+        }
+    }
+
+    if (!targetIs64) {
+        if (!Var64_LookupInScope(temp, name, &currentRaw)) currentRaw = 0;
+        if (!Var64_CalculateRaw(currentRaw, operandRaw, op, &result)) {
+            return storedOperand ? 1 : 0;
+        }
+        if (!storedOperand && !Var64_IsOutOfInt32Range(operandRaw) && !Var64_IsOutOfInt32Range(result)) {
+            return 0;
+        }
+        if (!Var64_IsOutOfInt32Range(result)) {
+            if (!as_native_put(temp, name, result)) return 0;
+        } else {
+            if (!Var64_WriteTempSplit64(temp, name, result)) return 0;
+        }
+        Var64_FormatPartsToText(result / VAR64_FRAC_SCALE, result % VAR64_FRAC_SCALE, shown, sizeof(shown));
+        Plugin_Log("[var64] %s %s = %s", opName, name, shown);
+        return 1;
+    }
+
+    if (!Var64_CalculateRaw(currentRaw, operandRaw, op, &result)) {
+        Plugin_Log("[var64] %s %s: divide by zero, left unchanged", opName, name);
+        return 1;
+    }
+    Var64_WriteTempSplit64(temp, name, result);
+    Var64_FormatPartsToText(result / VAR64_FRAC_SCALE, result % VAR64_FRAC_SCALE, shown, sizeof(shown));
+    Plugin_Log("[var64] %s %s = %s", opName, name, shown);
+    return 1;
+}
+
+static int Var64_TryTempClamp(void* self, void* ctx)
+{
+    void* temp;
+    char name[40];
+    char shown[48];
+    long long curRaw = 0;
+    long long minRaw = 0;
+    long long maxRaw = 0;
+    int haveMin;
+    int haveMax;
+    int minIs64 = 0;
+    int maxIs64 = 0;
+    int targetIs64;
+
+    if (self == NULL || ctx == NULL) return 0;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
+
+    haveMin = Var64_ReadParamValue(self, ctx, VAR64_PARAM_SECOND, 304u, &minRaw);
+    haveMax = Var64_ReadParamValue(self, ctx, 504u, 512u, &maxRaw);
+    if (haveMin) minIs64 = Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &minRaw);
+    if (haveMax) maxIs64 = Var64_ReadStoredOperandAt(self, ctx, 504u, &maxRaw);
+
+    targetIs64 = Var64_ReadStoredIn(temp, name, &curRaw);
+    if (!targetIs64 && !minIs64 && !maxIs64
+        && !(haveMin && Var64_IsOutOfInt32Range(minRaw))
+        && !(haveMax && Var64_IsOutOfInt32Range(maxRaw))) return 0;
+
+    if (!targetIs64 && !Var64_LookupInScope(temp, name, &curRaw)) curRaw = 0;
+    if (haveMax && curRaw > maxRaw) curRaw = maxRaw;
+    if (haveMin && curRaw < minRaw) curRaw = minRaw;
+    if (targetIs64 || Var64_IsOutOfInt32Range(curRaw)) {
+        if (!Var64_WriteTempSplit64(temp, name, curRaw)) return 0;
+    } else {
+        if (!as_native_put(temp, name, curRaw)) return 0;
+    }
+    Var64_FormatPartsToText(curRaw / VAR64_FRAC_SCALE, curRaw % VAR64_FRAC_SCALE, shown, sizeof(shown));
+    Plugin_Log("[var64] clamp_temp_variable %s = %s (min=%d max=%d)", name, shown, haveMin, haveMax);
+    return 1;
+}
+
+static int Var64_TryTempRound(void* self, void* ctx)
+{
+    void* temp;
+    char name[40];
+    long long curRaw = 0;
+    long long vInt;
+    long long vFrac;
+
+    if (self == NULL || ctx == NULL) return 0;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
+    if (!Var64_ReadStoredIn(temp, name, &curRaw)) return 0;
+
+    vInt = curRaw / VAR64_FRAC_SCALE;
+    vFrac = curRaw % VAR64_FRAC_SCALE;
+    if (vFrac >= 50000) ++vInt;
+    else if (vFrac <= -50000) --vInt;
+    if (!Var64_WriteTempSplit64(temp, name, vInt * VAR64_FRAC_SCALE)) return 0;
+    Plugin_Log("[var64] round_temp_variable %s = %lld", name, vInt);
+    return 1;
+}
+
+static int Var64_TryTempModulo(void* self, void* ctx)
+{
+    void* temp;
+    char name[40];
+    long long curRaw = 0;
+    long long modRaw = 0;
+    long long vInt;
+    long long mInt;
+    long long resRaw;
+    int targetIs64;
+    int modIs64;
+    int modBigLit;
+
+    if (self == NULL || ctx == NULL) return 0;
+    temp = Var64_TempContainer();
+    if (temp == NULL || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_ReadNameAt(self, VAR64_MOD_TARGET_OFF, name, sizeof(name))) return 0;
+
+    targetIs64 = Var64_ReadStoredIn(temp, name, &curRaw);
+    modIs64 = Var64_ReadStoredOperandAt(self, ctx, VAR64_MOD_VALUE_OFF, &modRaw);
+    modBigLit = !modIs64 && Var64_ReadOperandLiteralAt(self, VAR64_MOD_VALUE_OFF, &modRaw)
+        && Var64_IsOutOfInt32Range(modRaw);
+    if (!targetIs64 && !modIs64 && !modBigLit) return 0;
+
+    if (!targetIs64 && !Var64_LookupInScope(temp, name, &curRaw)) curRaw = 0;
+    if (!modIs64 && !modBigLit) {
+        if (!Var64_ReadParamValue(self, ctx, VAR64_MOD_VALUE_OFF, VAR64_MOD_VALUE_OFF + 8u, &modRaw)) return 0;
+    }
+
+    vInt = curRaw / VAR64_FRAC_SCALE;
+    mInt = modRaw / VAR64_FRAC_SCALE;
+    if (mInt == 0) {
+        Plugin_Log("[var64] modulo_temp_variable %s: modulus is zero, left unchanged", name);
+        return 1;
+    }
+    vInt = vInt % mInt;
+    resRaw = vInt * VAR64_FRAC_SCALE;
+    if (targetIs64 || Var64_IsOutOfInt32Range(resRaw)) {
+        if (!Var64_WriteTempSplit64(temp, name, resRaw)) return 0;
+    } else {
+        if (!as_native_put(temp, name, resRaw)) return 0;
+    }
+    Plugin_Log("[var64] modulo_temp_variable %s = %lld", name, vInt);
+    return 1;
+}
+
+static long long __fastcall Var64_TempSetEffectDetour(void* self, void* ctx)
+{
+    char name[40];
+    int was64 = 0;
+    long long res = 0;
+    if (Var64_TryTempSetPre(self, ctx, name, sizeof(name), &was64)) return 0;
+    if (g_var64OrigTempSetExec != NULL) res = g_var64OrigTempSetExec(self, ctx);
+    Var64_TempSetPost(name, was64);
+    return res;
+}
+
+static unsigned char __fastcall Var64_TempSetTriggerDetour(void* self, void* ctx)
+{
+    char name[40];
+    int was64 = 0;
+    unsigned char res = 1;
+    if (Var64_TryTempSetPre(self, ctx, name, sizeof(name), &was64)) return 1;
+    if (g_var64OrigTempSetEval != NULL) res = g_var64OrigTempSetEval(self, ctx);
+    Var64_TempSetPost(name, was64);
+    return res;
+}
+
+static long long __fastcall Var64_TempAddEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_ADD, "add_to_temp_variable")) return 0;
+    return g_var64OrigTempAddExec != NULL ? g_var64OrigTempAddExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempAddTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_ADD, "add_to_temp_variable")) return 1;
+    return g_var64OrigTempAddEval != NULL ? g_var64OrigTempAddEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempSubEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_SUB, "subtract_from_temp_variable")) return 0;
+    return g_var64OrigTempSubExec != NULL ? g_var64OrigTempSubExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempSubTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_SUB, "subtract_from_temp_variable")) return 1;
+    return g_var64OrigTempSubEval != NULL ? g_var64OrigTempSubEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempMulEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_MUL, "multiply_temp_variable")) return 0;
+    return g_var64OrigTempMulExec != NULL ? g_var64OrigTempMulExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempMulTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_MUL, "multiply_temp_variable")) return 1;
+    return g_var64OrigTempMulEval != NULL ? g_var64OrigTempMulEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempDivEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_DIV, "divide_temp_variable")) return 0;
+    return g_var64OrigTempDivExec != NULL ? g_var64OrigTempDivExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempDivTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempArithmetic(self, ctx, VAR64_OP_DIV, "divide_temp_variable")) return 1;
+    return g_var64OrigTempDivEval != NULL ? g_var64OrigTempDivEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempClampEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempClamp(self, ctx)) return 0;
+    return g_var64OrigTempClampExec != NULL ? g_var64OrigTempClampExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempClampTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempClamp(self, ctx)) return 1;
+    return g_var64OrigTempClampEval != NULL ? g_var64OrigTempClampEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempRoundEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempRound(self, ctx)) return 0;
+    return g_var64OrigTempRoundExec != NULL ? g_var64OrigTempRoundExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempRoundTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempRound(self, ctx)) return 1;
+    return g_var64OrigTempRoundEval != NULL ? g_var64OrigTempRoundEval(self, ctx) : 0;
+}
+
+static long long __fastcall Var64_TempModuloEffectDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempModulo(self, ctx)) return 0;
+    return g_var64OrigTempModuloExec != NULL ? g_var64OrigTempModuloExec(self, ctx) : 0;
+}
+
+static unsigned char __fastcall Var64_TempModuloTriggerDetour(void* self, void* ctx)
+{
+    if (Var64_TryTempModulo(self, ctx)) return 1;
+    return g_var64OrigTempModuloEval != NULL ? g_var64OrigTempModuloEval(self, ctx) : 0;
 }
 
 static void Var64_InstallGameSyntaxHook(void)
@@ -1463,7 +1908,15 @@ int Var64_SyntaxHooksReady(void)
         && g_var64OrigMulExec != NULL && g_var64OrigDivExec != NULL
         && g_var64OrigClampExec != NULL && g_var64OrigClearExec != NULL
         && g_var64OrigRoundExec != NULL && g_var64OrigModuloExec != NULL
-        && g_var64OrigCheckExec != NULL;
+        && g_var64OrigCheckExec != NULL
+        && g_var64OrigTempSetExec != NULL && g_var64OrigTempAddExec != NULL
+        && g_var64OrigTempSubExec != NULL && g_var64OrigTempMulExec != NULL
+        && g_var64OrigTempDivExec != NULL && g_var64OrigTempClampExec != NULL
+        && g_var64OrigTempRoundExec != NULL && g_var64OrigTempModuloExec != NULL
+        && g_var64OrigTempSetEval != NULL && g_var64OrigTempAddEval != NULL
+        && g_var64OrigTempSubEval != NULL && g_var64OrigTempMulEval != NULL
+        && g_var64OrigTempDivEval != NULL && g_var64OrigTempClampEval != NULL
+        && g_var64OrigTempRoundEval != NULL && g_var64OrigTempModuloEval != NULL;
 }
 
 EFF_DEF(gamesetvar64, "set_variable64",
@@ -1528,7 +1981,23 @@ static void Var64_InstallArithmeticHooks(void)
         { RVA_VAR_CLEAR_EXEC, (void*)Var64_ClearDetour, (void**)&g_var64OrigClearExec },
         { RVA_VAR_ROUND_EXEC, (void*)Var64_RoundDetour, (void**)&g_var64OrigRoundExec },
         { RVA_VAR_MODULO_EXEC, (void*)Var64_ModuloDetour, (void**)&g_var64OrigModuloExec },
-        { RVA_VAR_CHECK_EVAL, (void*)Var64_CheckVarDetour, (void**)&g_var64OrigCheckExec }
+        { RVA_VAR_CHECK_EVAL, (void*)Var64_CheckVarDetour, (void**)&g_var64OrigCheckExec },
+        { RVA_VAR_TEMP_SET_EXEC, (void*)Var64_TempSetEffectDetour, (void**)&g_var64OrigTempSetExec },
+        { RVA_VAR_TEMP_ADD_EXEC, (void*)Var64_TempAddEffectDetour, (void**)&g_var64OrigTempAddExec },
+        { RVA_VAR_TEMP_SUB_EXEC, (void*)Var64_TempSubEffectDetour, (void**)&g_var64OrigTempSubExec },
+        { RVA_VAR_TEMP_MUL_EXEC, (void*)Var64_TempMulEffectDetour, (void**)&g_var64OrigTempMulExec },
+        { RVA_VAR_TEMP_DIV_EXEC, (void*)Var64_TempDivEffectDetour, (void**)&g_var64OrigTempDivExec },
+        { RVA_VAR_TEMP_CLAMP_EXEC, (void*)Var64_TempClampEffectDetour, (void**)&g_var64OrigTempClampExec },
+        { RVA_VAR_TEMP_ROUND_EXEC, (void*)Var64_TempRoundEffectDetour, (void**)&g_var64OrigTempRoundExec },
+        { RVA_VAR_TEMP_MODULO_EXEC, (void*)Var64_TempModuloEffectDetour, (void**)&g_var64OrigTempModuloExec },
+        { RVA_VAR_TEMP_SET_EVAL, (void*)Var64_TempSetTriggerDetour, (void**)&g_var64OrigTempSetEval },
+        { RVA_VAR_TEMP_ADD_EVAL, (void*)Var64_TempAddTriggerDetour, (void**)&g_var64OrigTempAddEval },
+        { RVA_VAR_TEMP_SUB_EVAL, (void*)Var64_TempSubTriggerDetour, (void**)&g_var64OrigTempSubEval },
+        { RVA_VAR_TEMP_MUL_EVAL, (void*)Var64_TempMulTriggerDetour, (void**)&g_var64OrigTempMulEval },
+        { RVA_VAR_TEMP_DIV_EVAL, (void*)Var64_TempDivTriggerDetour, (void**)&g_var64OrigTempDivEval },
+        { RVA_VAR_TEMP_CLAMP_EVAL, (void*)Var64_TempClampTriggerDetour, (void**)&g_var64OrigTempClampEval },
+        { RVA_VAR_TEMP_ROUND_EVAL, (void*)Var64_TempRoundTriggerDetour, (void**)&g_var64OrigTempRoundEval },
+        { RVA_VAR_TEMP_MODULO_EVAL, (void*)Var64_TempModuloTriggerDetour, (void**)&g_var64OrigTempModuloEval }
     };
     int i;
 
@@ -1539,9 +2008,11 @@ static void Var64_InstallArithmeticHooks(void)
                 *bindings[i].original = NULL;
         }
     }
-    Plugin_Log("[var64] clear=%p round=%p modulo=%p check=%p",
+    Plugin_Log("[var64] clear=%p round=%p modulo=%p check=%p tempEff=%p/%p tempTrg=%p/%p",
                (void*)g_var64OrigClearExec, (void*)g_var64OrigRoundExec,
-               (void*)g_var64OrigModuloExec, (void*)g_var64OrigCheckExec);
+               (void*)g_var64OrigModuloExec, (void*)g_var64OrigCheckExec,
+               (void*)g_var64OrigTempSetExec, (void*)g_var64OrigTempModuloExec,
+               (void*)g_var64OrigTempSetEval, (void*)g_var64OrigTempModuloEval);
     Plugin_Log("[var64] arith hook: add=%p sub=%p mul=%p div=%p clamp=%p",
                (void*)g_var64OrigAddExec, (void*)g_var64OrigSubExec,
                (void*)g_var64OrigMulExec, (void*)g_var64OrigDivExec,

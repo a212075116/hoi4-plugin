@@ -23,9 +23,9 @@ All scalar 64-bit effects use the standard HOI4 `var = <name> value = <expr>` bl
 
 ### 32-Bit / 64-Bit Interoperability
 - Vanilla `add_to_variable`, `subtract_from_variable`, `multiply_variable`, `divide_variable`, `clamp_variable`, `round_variable`, `modulo_variable`, `clear_variable`, and `check_variable` transparently read 64-bit targets/operands (including mixed 32-bit vs 64-bit comparisons and shorthand syntax) and automatically promote overflowing 32-bit results to persistent 64-bit storage.
-- Vanilla `set_variable = { var = dst value = src64 }` preserves full fractional precision inside the 32-bit range and promotes `dst` to persistent 64-bit when `src64` exceeds 32-bit bounds. Setting `dst` back to a plain 32-bit value restores vanilla representation.
-- All `*_variable64` effects read vanilla 32-bit variables cleanly without precision loss.
-- **Scope note**: Temporary variables (`temp_variable`) remain native 32-bit and are not promoted to persistent 64-bit storage.
+- Vanilla `set_variable = { var = dst value = src }` preserves full fractional precision when copying from a 64-bit variable inside the 32-bit range, and promotes `dst` to persistent 64-bit when `src` (variable or literal) exceeds 32-bit bounds. Setting `dst` back to a plain 32-bit value restores vanilla representation.
+- All `*_variable64` effects read vanilla 32-bit and temporary variables cleanly without precision loss.
+- **Temporary variables (`temp_variable`)**: All temporary variable effects and trigger-side operations (`set_temp_variable`, `add_to_temp_variable`, `subtract_from_temp_variable`, `multiply_temp_variable`, `divide_temp_variable`, `clamp_temp_variable`, `round_temp_variable`, `modulo_temp_variable`), `check_variable`, `has_variable`, `[?temp_var]` localization/logging, built-in `sqrt_variable64`/`pow_variable64`/`abs_variable64`, and `array64` operands transparently support full 64-bit values, auto-promote overflowing 32-bit temp results, preserve temp-shadows-persistent scoping (including explicit `ROOT.x` access), and are automatically cleaned up when the script block exits.
 
 ### Example
 
