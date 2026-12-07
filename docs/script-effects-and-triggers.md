@@ -152,3 +152,28 @@ add_time_for_days = 7
 | `game_is_paused` | Boolean | Evaluates to `true` when the game simulation is currently paused |
 | `country_military_factories` | Value | Compares the current player country's total military factories |
 | `country_political_power` | Value | Compares the current player country's current political power |
+| `check_define` | Variable | Compares a live game define (`var = Group__Key[^idx]`) against a literal or variable |
+
+---
+
+## 6. Live Runtime Defines (`set_define`, `add_to_define`, `reset_define`, `check_define`)
+
+All 4,490 game defines from `common/defines/*.lua` are automatically indexed at startup (covering fixed-point, integer, float, boolean, string, and numeric vector/color elements). Modifications take effect immediately for live simulation defines, **persist automatically inside `.hoi4` save files** (manual saves and autosaves), and automatically restore on save reload or reset back to defaults on starting a new game.
+
+| Script Element | Syntax | Description |
+|---|---|---|
+| `set_define` | `{ var = Group__Key[^idx] value = expr }` | Sets a define live (supports literals, 32/64-bit variables, and temp variables) |
+| `add_to_define` | `{ var = Group__Key[^idx] value = expr }` | Adds a delta to a numeric define live |
+| `reset_define` | `{ var = Group__Key[^idx] value = 0 }` | Resets one define (or `var = all` for all defines) back to startup defaults and clears from save |
+| `check_define` | `{ var = Group__Key[^idx] value = expr compare = ... }` | Trigger comparing a define's live value against an expression or variable |
+
+> **Non-hot-effective defines**: Defines that are startup-only (`COLD_STARTUP`), graphics/map/audio cached (`COLD_CACHE`), or never referenced by simulation logic (`UNUSED`) are automatically flagged on write and exported to `<HOI4_ROOT>\reports\cold_defines.txt` and `cold_defines.json`.
+
+```pdx
+set_define = { var = NMilitary__MAX_ARMY_EXPERIENCE value = 999 }
+add_to_define = { var = NProduction__BASE_FACTORY_SPEED_MIL value = 1.5 }
+if = {
+    limit = { check_define = { var = NMilitary__MAX_ARMY_EXPERIENCE value = 900 compare = greater_than } }
+    set_define = { var = NAI__NAVAL_STRIKE_FORCE_OBJECTIVE_IMPORTANCE^0 value = 9.5 }
+}
+```

@@ -79,6 +79,14 @@ All commands below are registered into the standard HOI4 console (and accessible
 | `prof` | — | `[reset]` | Show live game frame timing and hotspot profiler stats, or reset counters |
 | `world_inspect` | `winspect` | `[TAG]` | Print live world summary and economic/military metrics for the player or any country TAG |
 | `math64_info` | — | *(none)* | Print built-in 64-bit math/array extension status and completed operation count |
+| `defines_status` | `dstatus` | *(none)* | Show live defines statistics (total, writable, hot, cold startup/cache, unused, modified) |
+| `search_defines` | `dsearch` | `<keyword> [group\|unused\|startup\|cache]` | Search all game defines with live values and hot/cold classification |
+| `get_define` | `dget` | `<Group.Key[idx]>` | Inspect live value, startup default, type, hot/cold status, and modification state |
+| `set_define` | `dset` | `<Group.Key[idx]> <value>` | Modify a define live at runtime (persists automatically in `.hoi4` saves; warns on non-hot defines) |
+| `add_define` | `dadd` | `<Group.Key[idx]> <delta>` | Add a numeric delta to a define live at runtime (persists in `.hoi4` saves) |
+| `reset_define` | `dreset` | `<Group.Key[idx]>` | Restore one define back to its original `00_defines.lua` default |
+| `reset_all_defines` | `dresetall` | *(none)* | Restore all modified defines to defaults and clear them from the current save |
+| `export_cold_defines` | `dcold` | `[unused\|startup\|cache\|path]` | Export all non-hot defines to `reports/cold_defines.txt` (`.json`) or preview by category |
 | `plugin_script_bindings` | — | *(none)* | Report validation status of the script registration subsystem |
 | `achievementcompat` | `achcompat` | *(none)* | Print achievement compatibility status and completion counters |
 | `achievementstatus` | `achstatus` | *(none)* | Read current achievement eligibility state (read-only) |

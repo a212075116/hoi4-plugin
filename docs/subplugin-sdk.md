@@ -77,6 +77,7 @@ Obtain optional host services via `host->query_interface(name, 1u)`:
 | `hoi4.var64.v1` | `Hoi4Var64ApiV1` | `read_scalar`, `write_scalar`, `read_array_len`, `read_array_elem`, `write_array_elem`, `create_array`, `append_array`, `resize_array`, `clear_array` (writes use journaled persistence and are blocked in multiplayer) |
 | `hoi4.world_read.v1` | `Hoi4WorldReadApiV1` | Strictly read-only `read_world_summary` (pause, date, player tag, map counts), `read_country` (PP, CP, stability, war support, army/navy/air XP, civilian/military factories, divisions, fleets, production lines), and `find_country_by_tag` |
 | `hoi4.profiler.v1` | `Hoi4ProfilerApiV1` | `read_frame_stats`, `read_top_entries`, `record_zone`, `reset` |
+| `hoi4.defines.v1` | `Hoi4DefinesApiV1` | `get_stats`, `describe`, `read_fixed`, `write_fixed`, `add_fixed`, `reset`, `reset_all`, `export_cold_report` (writes persist automatically in `.hoi4` saves) |
 
 ---
 

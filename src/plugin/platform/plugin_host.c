@@ -19,16 +19,18 @@
 #include "../SDK_RVA/variable64/variable64.h"
 #include "../SDK_RVA/variable64/array64_api.h"
 #include "world_read.h"
+#include "defines_runtime.h"
 #include "builtin_extensions.h"
 #endif
 
 #define PH_NAME_MAX        64
+#define PH_VAR_NAME_MAX    128
 #define PH_DESC_MAX        160
 #define PH_REASON_MAX      96
 #define PH_DISABLED_MAX    128
 #define PH_PROF_ZONES_MAX  128
 #define PH_PATH_MAX        1024
-#define PH_CMD_REPLY_MAX   512
+#define PH_CMD_REPLY_MAX   2048
 #define PH_CMD_ARG_MAX     256
 #define PH_EFF_MAGIC       0x48454646u
 #define PH_TRG_MAGIC       0x48545247u
@@ -311,6 +313,7 @@ static int HostIsCapabilityReady(const char* name)
 #ifdef HOI4_PLUGIN_HOST_TEST_MODE
     return g_testBackend.isCapabilityReady != NULL ? g_testBackend.isCapabilityReady(name) : 1;
 #else
+    if (strcmp(name, "defines") == 0) return Defines_IsReady();
     return NativeAdapter_GroupReadyByName(name);
 #endif
 }
@@ -824,7 +827,7 @@ static void __fastcall SharedBlockEffExec(void* self, void* scope)
 {
     HostEffectSlot* slot = EffectSlotFromBlockSelf(self);
     void* container = NULL;
-    char varName[PH_NAME_MAX];
+    char varName[PH_VAR_NAME_MAX];
     int varIndex = 0, hasIdx = 0, isCount = 0;
     long long rhs = 0;
     TriggerScopeView view;
@@ -845,7 +848,7 @@ static void* __fastcall SharedBlockEffTooltip(void* self, void* out, void* ctx)
 {
     typedef void* (__fastcall *AppendFn)(void*, const char*, size_t);
     HostEffectSlot* slot = EffectSlotFromBlockSelf(self);
-    char text[256], name[PH_NAME_MAX], value[48];
+    char text[320], name[PH_VAR_NAME_MAX], value[48];
     unsigned char* img = (unsigned char*)GetModuleHandleA(NULL);
     unsigned char* d;
     unsigned char* p;
@@ -1105,7 +1108,7 @@ static int __fastcall SharedTrgVarOperandReader(void* self, const TriggerScopeVi
 {
     HostTriggerSlot* slot;
     void* container = NULL;
-    char varName[PH_NAME_MAX];
+    char varName[PH_VAR_NAME_MAX];
     int varIdx = 0, hasIdx = 0, isCount = 0;
     long long rhs = 0;
     int token = 0;
@@ -2046,6 +2049,117 @@ static const Hoi4ProfilerApiV1 g_profilerApiV1 = {
     Svc_ProfReset
 };
 
+static Hoi4Status HOI4_CALL Svc_DefinesGetStats(Hoi4DefineStatsV1* outStats)
+{
+    if (outStats == NULL || outStats->struct_size != sizeof(Hoi4DefineStatsV1)) return HOI4_ERR_INVALID_ARG;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    return Defines_GetStats(outStats) ? HOI4_OK : HOI4_ERR_UNAVAILABLE;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesDescribe(const char* name, int32_t index, Hoi4DefineInfoV1* outInfo)
+{
+    if (name == NULL || name[0] == 0 || outInfo == NULL || outInfo->struct_size != sizeof(Hoi4DefineInfoV1)) {
+        return HOI4_ERR_INVALID_ARG;
+    }
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_Describe(name, (int)index, outInfo, NULL, 0, NULL, 0) ? HOI4_OK : HOI4_ERR_NOT_FOUND;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesReadFixed(const char* name, int32_t index, int64_t* outFixed)
+{
+    if (name == NULL || name[0] == 0 || outFixed == NULL) return HOI4_ERR_INVALID_ARG;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_ReadFixed(name, (int)index, outFixed) ? HOI4_OK : HOI4_ERR_NOT_FOUND;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesWriteFixed(Hoi4PluginHandle self, const char* name, int32_t index, int64_t valueFixed)
+{
+    Hoi4Status st;
+    if (name == NULL || name[0] == 0) return HOI4_ERR_INVALID_ARG;
+    st = ValidateWriteCaller(self);
+    if (st != HOI4_OK) return st;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_WriteFixed(name, (int)index, valueFixed, NULL, 0) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesAddFixed(Hoi4PluginHandle self, const char* name, int32_t index, int64_t deltaFixed, int64_t* outNewFixed)
+{
+    Hoi4Status st;
+    if (name == NULL || name[0] == 0) return HOI4_ERR_INVALID_ARG;
+    st = ValidateWriteCaller(self);
+    if (st != HOI4_OK) return st;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_AddFixed(name, (int)index, deltaFixed, outNewFixed, NULL, 0) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesReset(Hoi4PluginHandle self, const char* name, int32_t index)
+{
+    Hoi4Status st;
+    if (name == NULL || name[0] == 0) return HOI4_ERR_INVALID_ARG;
+    st = ValidateWriteCaller(self);
+    if (st != HOI4_OK) return st;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_Reset(name, (int)index, NULL, 0) ? HOI4_OK : HOI4_ERR_NOT_FOUND;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesResetAll(Hoi4PluginHandle self)
+{
+    Hoi4Status st = ValidateWriteCaller(self);
+    if (st != HOI4_OK) return st;
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_ResetAll(NULL) ? HOI4_OK : HOI4_ERR_INTERNAL;
+#endif
+}
+
+static Hoi4Status HOI4_CALL Svc_DefinesExportColdReport(const char* filePath, uint32_t* outColdCount)
+{
+#ifdef HOI4_PLUGIN_HOST_TEST_MODE
+    (void)filePath; (void)outColdCount;
+    return HOI4_ERR_UNAVAILABLE;
+#else
+    if (!Defines_IsReady()) return HOI4_ERR_UNAVAILABLE;
+    return Defines_ExportColdReport(filePath, outColdCount, NULL, 0) ? HOI4_OK : HOI4_ERR_INTERNAL;
+#endif
+}
+
+static const Hoi4DefinesApiV1 g_definesApiV1 = {
+    sizeof(Hoi4DefinesApiV1),
+    Svc_DefinesGetStats,
+    Svc_DefinesDescribe,
+    Svc_DefinesReadFixed,
+    Svc_DefinesWriteFixed,
+    Svc_DefinesAddFixed,
+    Svc_DefinesReset,
+    Svc_DefinesResetAll,
+    Svc_DefinesExportColdReport
+};
+
 static const void* HOI4_CALL Api_QueryInterface(const char* name, uint32_t version)
 {
     if (name == NULL || version != 1u) return NULL;
@@ -2054,6 +2168,7 @@ static const void* HOI4_CALL Api_QueryInterface(const char* name, uint32_t versi
     if (strcmp(name, HOI4_IFACE_VAR64_V1) == 0) return &g_var64ApiV1;
     if (strcmp(name, HOI4_IFACE_WORLD_READ_V1) == 0) return &g_worldReadApiV1;
     if (strcmp(name, HOI4_IFACE_PROFILER_V1) == 0) return &g_profilerApiV1;
+    if (strcmp(name, HOI4_IFACE_DEFINES_V1) == 0) return &g_definesApiV1;
     return NULL;
 }
 
@@ -2463,6 +2578,7 @@ void PluginHost_Initialize(void)
 
     RefreshHostIdentity();
 #ifndef HOI4_PLUGIN_HOST_TEST_MODE
+    Defines_Initialize();
     BuiltinExtensions_RegisterAll();
 #endif
 

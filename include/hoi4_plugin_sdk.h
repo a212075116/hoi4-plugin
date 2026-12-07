@@ -37,6 +37,7 @@ extern "C" {
 #define HOI4_IFACE_VAR64_V1            "hoi4.var64.v1"
 #define HOI4_IFACE_WORLD_READ_V1       "hoi4.world_read.v1"
 #define HOI4_IFACE_PROFILER_V1         "hoi4.profiler.v1"
+#define HOI4_IFACE_DEFINES_V1          "hoi4.defines.v1"
 
 /* Status codes */
 typedef int32_t Hoi4Status;
@@ -362,6 +363,67 @@ typedef struct Hoi4ProfilerApiV1 {
     Hoi4Status (HOI4_CALL *record_zone)(Hoi4PluginHandle self, const char* zone_name, uint64_t duration_us);
     Hoi4Status (HOI4_CALL *reset)(Hoi4PluginHandle self);
 } Hoi4ProfilerApiV1;
+
+/* Optional service interface: hoi4.defines.v1 */
+enum {
+    HOI4_DEFINE_UNKNOWN       = 0u,
+    HOI4_DEFINE_FIXED100K     = 1u,
+    HOI4_DEFINE_INT32         = 2u,
+    HOI4_DEFINE_FLOAT         = 3u,
+    HOI4_DEFINE_FIXED32K      = 4u,
+    HOI4_DEFINE_BOOL          = 5u,
+    HOI4_DEFINE_STRING        = 6u,
+    HOI4_DEFINE_GAMEDATE      = 7u,
+    HOI4_DEFINE_VEC_FIXED100K = 8u,
+    HOI4_DEFINE_VEC_FLOAT     = 9u,
+    HOI4_DEFINE_VEC_INT32     = 10u,
+    HOI4_DEFINE_FLOAT3        = 11u,
+    HOI4_DEFINE_FLOAT2        = 12u,
+    HOI4_DEFINE_COMPLEX       = 13u
+};
+
+enum {
+    HOI4_DEFINE_HOT           = 0u,
+    HOI4_DEFINE_COLD_STARTUP  = 1u,
+    HOI4_DEFINE_COLD_CACHE    = 2u,
+    HOI4_DEFINE_UNUSED        = 3u
+};
+
+typedef struct Hoi4DefineStatsV1 {
+    uint32_t struct_size;
+    uint32_t total_count;
+    uint32_t writable_count;
+    uint32_t hot_count;
+    uint32_t cold_startup_count;
+    uint32_t cold_cache_count;
+    uint32_t unused_count;
+    uint32_t modified_count;
+} Hoi4DefineStatsV1;
+
+typedef struct Hoi4DefineInfoV1 {
+    uint32_t struct_size;
+    uint32_t type;
+    uint32_t hotness;
+    uint32_t xref_count;
+    int32_t element_count;
+    int32_t modified;
+    int64_t current_fixed;
+    int64_t default_fixed;
+    char name[128];
+    char reason[96];
+} Hoi4DefineInfoV1;
+
+typedef struct Hoi4DefinesApiV1 {
+    uint32_t struct_size;
+    Hoi4Status (HOI4_CALL *get_stats)(Hoi4DefineStatsV1* out_stats);
+    Hoi4Status (HOI4_CALL *describe)(const char* name, int32_t index, Hoi4DefineInfoV1* out_info);
+    Hoi4Status (HOI4_CALL *read_fixed)(const char* name, int32_t index, int64_t* out_fixed);
+    Hoi4Status (HOI4_CALL *write_fixed)(Hoi4PluginHandle self, const char* name, int32_t index, int64_t value_fixed);
+    Hoi4Status (HOI4_CALL *add_fixed)(Hoi4PluginHandle self, const char* name, int32_t index, int64_t delta_fixed, int64_t* out_new_fixed);
+    Hoi4Status (HOI4_CALL *reset)(Hoi4PluginHandle self, const char* name, int32_t index);
+    Hoi4Status (HOI4_CALL *reset_all)(Hoi4PluginHandle self);
+    Hoi4Status (HOI4_CALL *export_cold_report)(const char* file_path, uint32_t* out_cold_count);
+} Hoi4DefinesApiV1;
 
 /* Required entry point exported by every sub-plugin DLL */
 typedef Hoi4Status (HOI4_CALL *Hoi4SubPluginInitFn)(

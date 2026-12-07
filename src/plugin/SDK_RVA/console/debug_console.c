@@ -17,6 +17,7 @@
 #include "inline_hook.h"
 #include "MinHook.h"
 #include "../../../debug_console/protocol.h"
+#include "../../platform/defines_runtime.h"
 
 #include "../common/plugin_log.h"
 typedef struct {
@@ -172,6 +173,7 @@ static long long __fastcall Frame(long long object, char mode) {
         PluginHost_RecordFrameSample(us);
     }
     if (GetCurrentThreadId() != g_thread || g_failed || g_dispatching) return r;
+    Defines_TickSync();
     g_dispatching = 1;
     for (count = 0; count < 2; ++count) {
         Pending* p = NULL;

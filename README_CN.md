@@ -6,7 +6,8 @@
 
 ## 主要功能
 
-- **子插件宿主平台与单头文件 C SDK（`include/hoi4_plugin_sdk.h`）**：基于稳定版本化 C ABI（`Hoi4HostApiV1`）支持最多 256 个外部子插件与各 4096 槽位自定义指令 / Effect / Trigger，同时支持单值与 `{ var = ... value = ... }` 大括号块语法、异常熔断隔离、`plugins.ini` 开关、实时帧耗时与热点剖析（`prof`），并开放 5 组版本化服务接口（`hoi4.camera.v1`、`hoi4.date.v1`、`hoi4.var64.v1`、`hoi4.world_read.v1`、`hoi4.profiler.v1`）。
+- **子插件宿主平台与单头文件 C SDK（`include/hoi4_plugin_sdk.h`）**：基于稳定版本化 C ABI（`Hoi4HostApiV1`）支持最多 256 个外部子插件与各 4096 槽位自定义指令 / Effect / Trigger，同时支持单值与 `{ var = ... value = ... }` 大括号块语法、异常熔断隔离、`plugins.ini` 开关、实时帧耗时与热点剖析（`prof`），并开放 6 组版本化服务接口（`hoi4.camera.v1`、`hoi4.date.v1`、`hoi4.var64.v1`、`hoi4.world_read.v1`、`hoi4.profiler.v1`、`hoi4.defines.v1`）。
+- **全量 Define 实时热修改与存档持久化**：启动自动索引全部 `common/defines/*.lua` 参数（4,490 项），提供控制台指令（`defines_status` / `search_defines` / `get_define` / `set_define` / `add_define` / `reset_define` / `reset_all_defines` / `export_cold_defines`）、Mod 脚本 Effect/Trigger（`set_define` / `add_to_define` / `reset_define` / `check_define`）及 `hoi4.defines.v1` 接口；自动标注并导出无法热生效/未使用项至 `reports/cold_defines.txt`（`.json`），全部修改自动随 `.hoi4` 存档保存并在读档时自动恢复、开新局自动还原默认值。
 - **64 位脚本数值系统（`variable64` 与 `Array64`）**：提供 64 位标量变量 Effect（7 个）与带日志持久化保护的显式数组（10 个 Effect + 1 个 Trigger），避免脚本大数运算溢出。
 - **自定义 Effect / Trigger 注册接口**：提供简洁的 C 宏与注册 API，便于 Mod 或原生扩展新增自定义脚本效果、布尔/数值/变量触发器与提示文本。
 - **摄像机高度与游戏日期控制**：同时提供脚本 Effect 与控制台指令，支持平滑调整镜头高度及上下限、直接设置或增减游戏日期并刷新界面。

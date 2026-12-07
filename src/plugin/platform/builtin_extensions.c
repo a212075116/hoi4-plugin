@@ -8,6 +8,9 @@
 
 #include "builtin_extensions.h"
 #include "plugin_host.h"
+#ifndef HOI4_PLUGIN_HOST_TEST_MODE
+#include "defines_runtime.h"
+#endif
 #include "../../version.h"
 
 #define BUILTIN_MATH64_CLAMP 900000000000000000LL
@@ -440,8 +443,388 @@ static Hoi4Status HOI4_CALL BuiltinWorldInspectorInit(const Hoi4HostApiV1* host,
     return host->register_trigger(self, &t);
 }
 
+#ifndef HOI4_PLUGIN_HOST_TEST_MODE
+typedef struct DefinesExtState {
+    const Hoi4HostApiV1* host;
+    Hoi4PluginHandle self;
+    const Hoi4DefinesApiV1* defs;
+} DefinesExtState;
+
+static DefinesExtState g_definesExt;
+
+static Hoi4Status HOI4_CALL CmdDefinesStatus(const Hoi4CommandCall* call, void* ud)
+{
+    Hoi4DefineStatsV1 st;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    memset(&st, 0, sizeof(st));
+    st.struct_size = sizeof(st);
+    if (!Defines_GetStats(&st)) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "defines_status: defines runtime unavailable");
+        return HOI4_ERR_UNAVAILABLE;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE,
+        "defines total=%u writable=%u hot=%u cold_startup=%u cold_cache=%u unused(0-xref)=%u modified=%u | cold report: reports\\cold_defines.txt",
+        (unsigned)st.total_count, (unsigned)st.writable_count, (unsigned)st.hot_count,
+        (unsigned)st.cold_startup_count, (unsigned)st.cold_cache_count,
+        (unsigned)st.unused_count, (unsigned)st.modified_count);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdSearchDefines(const Hoi4CommandCall* call, void* ud)
+{
+    const char* kw = NULL;
+    const char* grp = NULL;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc >= 1 && call->argv != NULL) kw = call->argv[0];
+    if (call->argc >= 2 && call->argv != NULL) grp = call->argv[1];
+    if (kw == NULL || kw[0] == 0) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE,
+            "Usage: search_defines <keyword> [group|unused|startup|cache]");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    Defines_Search(kw, grp, 0, call->reply_buf, call->reply_cap, 20);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdGetDefine(const Hoi4CommandCall* call, void* ud)
+{
+    Hoi4DefineInfoV1 info;
+    char cur[160], def[160];
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || call->argv == NULL || call->argv[0] == NULL || call->argv[0][0] == 0) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: get_define <Group.Key | Key | Group.Key[idx]>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    memset(&info, 0, sizeof(info));
+    info.struct_size = sizeof(info);
+    if (!Defines_Describe(call->argv[0], -1, &info, cur, sizeof(cur), def, sizeof(def))) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "%s", cur[0] ? cur : "Define not found.");
+        return HOI4_ERR_NOT_FOUND;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE,
+        "%s = %s (default=%s, type=%s, hotness=%s, xrefs=%u, modified=%d) | %s",
+        info.name, cur, def, Defines_TypeName(info.type), Defines_HotnessName(info.hotness),
+        (unsigned)info.xref_count, info.modified, info.reason);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdSetDefine(const Hoi4CommandCall* call, void* ud)
+{
+    char diag[256];
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 2 || call->argv == NULL || call->argv[0] == NULL || call->argv[1] == NULL) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: set_define <Group.Key[idx]> <value>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    diag[0] = 0;
+    if (!Defines_WriteText(call->argv[0], -1, call->argv[1], diag, sizeof(diag))) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "set_define failed: %s", diag[0] ? diag : "error");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "%s", diag);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdAddDefine(const Hoi4CommandCall* call, void* ud)
+{
+    char diag[256];
+    char* endp = NULL;
+    double dv;
+    int64_t deltaFixed;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 2 || call->argv == NULL || call->argv[0] == NULL || call->argv[1] == NULL) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: add_define <Group.Key[idx]> <delta>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    dv = strtod(call->argv[1], &endp);
+    if (!endp || endp == call->argv[1] || *endp != 0) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "add_define: invalid delta '%s'", call->argv[1]);
+        return HOI4_ERR_INVALID_ARG;
+    }
+    deltaFixed = (int64_t)(dv >= 0.0 ? (dv * (double)HOI4_FIXED_SCALE + 0.5) : (dv * (double)HOI4_FIXED_SCALE - 0.5));
+    diag[0] = 0;
+    if (!Defines_AddFixed(call->argv[0], -1, deltaFixed, NULL, diag, sizeof(diag))) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "add_define failed: %s", diag[0] ? diag : "error");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "%s", diag);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdResetDefine(const Hoi4CommandCall* call, void* ud)
+{
+    char diag[256];
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || call->argv == NULL || call->argv[0] == NULL || call->argv[0][0] == 0) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: reset_define <Group.Key[idx]>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    diag[0] = 0;
+    if (!Defines_Reset(call->argv[0], -1, diag, sizeof(diag))) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "reset_define failed: %s", diag[0] ? diag : "not found");
+        return HOI4_ERR_NOT_FOUND;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "%s", diag);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdResetAllDefines(const Hoi4CommandCall* call, void* ud)
+{
+    int count = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (!Defines_ResetAll(&count)) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "reset_all_defines failed");
+        return HOI4_ERR_INTERNAL;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Reset %d modified define(s) back to defaults and cleared from save.", count);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdExportColdDefines(const Hoi4CommandCall* call, void* ud)
+{
+    uint32_t coldCount = 0;
+    char actualPath[MAX_PATH];
+    const char* arg = NULL;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc >= 1 && call->argv != NULL) arg = call->argv[0];
+    if (arg != NULL && (_stricmp(arg, "unused") == 0 || _stricmp(arg, "startup") == 0 || _stricmp(arg, "cache") == 0)) {
+        Defines_Search("", arg, 1, call->reply_buf, call->reply_cap, 20);
+        return HOI4_OK;
+    }
+    actualPath[0] = 0;
+    if (!Defines_ExportColdReport(arg, &coldCount, actualPath, sizeof(actualPath))) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "export_cold_defines failed");
+        return HOI4_ERR_INTERNAL;
+    }
+    _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE,
+        "Exported %u non-hot defines (COLD_STARTUP + COLD_CACHE + UNUSED) to %s (and .json). Run 'export_cold_defines unused|startup|cache' to preview.",
+        (unsigned)coldCount, actualPath);
+    return HOI4_OK;
+}
+
+static void HOI4_CALL EffSetDefine(const Hoi4EffectCall* call, void* ud)
+{
+    DefinesExtState* st = (DefinesExtState*)ud;
+    int32_t idx;
+    if (!st || !st->defs || !call || !call->var_name || !call->var_name[0]) return;
+    idx = call->has_var_index ? call->var_index : -1;
+    st->defs->write_fixed(st->self, call->var_name, idx, call->param_fixed);
+}
+
+static void HOI4_CALL EffAddToDefine(const Hoi4EffectCall* call, void* ud)
+{
+    DefinesExtState* st = (DefinesExtState*)ud;
+    int32_t idx;
+    if (!st || !st->defs || !call || !call->var_name || !call->var_name[0]) return;
+    idx = call->has_var_index ? call->var_index : -1;
+    st->defs->add_fixed(st->self, call->var_name, idx, call->param_fixed, NULL);
+}
+
+static void HOI4_CALL EffResetDefine(const Hoi4EffectCall* call, void* ud)
+{
+    DefinesExtState* st = (DefinesExtState*)ud;
+    int32_t idx;
+    if (!st || !st->defs || !call || !call->var_name || !call->var_name[0]) return;
+    if (_stricmp(call->var_name, "all") == 0) {
+        st->defs->reset_all(st->self);
+        return;
+    }
+    idx = call->has_var_index ? call->var_index : -1;
+    st->defs->reset(st->self, call->var_name, idx);
+}
+
+static int32_t HOI4_CALL TrgCheckDefine(const Hoi4VarTriggerCall* call, int64_t* outVal, void* ud)
+{
+    DefinesExtState* st = (DefinesExtState*)ud;
+    int32_t idx;
+    if (!st || !st->defs || !call || !call->var_name || !call->var_name[0] || !outVal) return 0;
+    idx = call->has_var_index ? call->var_index : -1;
+    return st->defs->read_fixed(call->var_name, idx, outVal) == HOI4_OK ? 1 : 0;
+}
+
+static Hoi4Status HOI4_CALL BuiltinDefinesInit(const Hoi4HostApiV1* host, Hoi4PluginHandle self, Hoi4PluginManifest* out)
+{
+    Hoi4CommandDesc cmd;
+    Hoi4EffectDesc e;
+    Hoi4TriggerDesc t;
+    Hoi4Status rc;
+
+    if (!host || !out) return HOI4_ERR_INVALID_ARG;
+    if (!host->is_capability_ready("defines")) return HOI4_ERR_UNAVAILABLE;
+
+    memset(&g_definesExt, 0, sizeof(g_definesExt));
+    g_definesExt.host = host;
+    g_definesExt.self = self;
+    g_definesExt.defs = (const Hoi4DefinesApiV1*)host->query_interface(HOI4_IFACE_DEFINES_V1, 1u);
+    if (!g_definesExt.defs) return HOI4_ERR_UNAVAILABLE;
+
+    out->struct_size = sizeof(Hoi4PluginManifest);
+    out->min_api_version = HOI4_PLUGIN_API_VERSION;
+    out->id = "defines";
+    out->name = "Built-In Live Defines Editor & Save Persistence";
+    out->version = HOI4_PLUGIN_VER_STR;
+    out->author = "hoi4-plugin";
+    out->flags = 0u;
+    out->user_data = &g_definesExt;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "defines_status";
+    cmd.alias = "dstatus";
+    cmd.description = "Show live defines count (hot/cold/unused/modified) and cold report path";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdDefinesStatus;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "search_defines";
+    cmd.alias = "dsearch";
+    cmd.description = "Search all game defines by keyword and optional group/cold filter";
+    cmd.arg_count = 2;
+    cmd.arg_names[0] = "<keyword>";
+    cmd.arg_names[1] = "[group|unused|startup|cache]";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdSearchDefines;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "get_define";
+    cmd.alias = "dget";
+    cmd.description = "Inspect current value, default, type, hotness, and xrefs of any define";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<Group.Key[idx]>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdGetDefine;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "set_define";
+    cmd.alias = "dset";
+    cmd.description = "Modify any define live at runtime (auto-saved inside .hoi4 save files)";
+    cmd.arg_count = 2;
+    cmd.arg_names[0] = "<Group.Key[idx]>";
+    cmd.arg_names[1] = "<value>";
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdSetDefine;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "add_define";
+    cmd.alias = "dadd";
+    cmd.description = "Add a numeric delta to any define live at runtime (auto-saved in .hoi4)";
+    cmd.arg_count = 2;
+    cmd.arg_names[0] = "<Group.Key[idx]>";
+    cmd.arg_names[1] = "<delta>";
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdAddDefine;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "reset_define";
+    cmd.alias = "dreset";
+    cmd.description = "Restore one define back to its original 00_defines.lua default";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<Group.Key[idx]>";
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdResetDefine;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "reset_all_defines";
+    cmd.alias = "dresetall";
+    cmd.description = "Restore all modified defines to startup defaults and clear from save";
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdResetAllDefines;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "export_cold_defines";
+    cmd.alias = "dcold";
+    cmd.description = "Export all non-hot defines to reports/cold_defines.txt (.json) or preview unused|startup|cache";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "[unused|startup|cache|path]";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.user_data = &g_definesExt;
+    cmd.handler = CmdExportColdDefines;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&e, 0, sizeof(e));
+    e.struct_size = sizeof(e);
+    e.kind = HOI4_EFFECT_VAR_VALUE;
+    e.name = "set_define";
+    e.description = "Set a game define live (var = Group__Key[^idx] value = expr).";
+    e.loc_key = "EFFECT_SET_DEFINE";
+    e.user_data = &g_definesExt;
+    e.exec = EffSetDefine;
+    rc = host->register_effect(self, &e);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&e, 0, sizeof(e));
+    e.struct_size = sizeof(e);
+    e.kind = HOI4_EFFECT_VAR_VALUE;
+    e.name = "add_to_define";
+    e.description = "Add to a numeric game define live (var = Group__Key[^idx] value = expr).";
+    e.loc_key = "EFFECT_ADD_TO_DEFINE";
+    e.user_data = &g_definesExt;
+    e.exec = EffAddToDefine;
+    rc = host->register_effect(self, &e);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&e, 0, sizeof(e));
+    e.struct_size = sizeof(e);
+    e.kind = HOI4_EFFECT_VAR_VALUE;
+    e.name = "reset_define";
+    e.description = "Reset a game define to default (var = Group__Key[^idx] or all).";
+    e.loc_key = "EFFECT_RESET_DEFINE";
+    e.user_data = &g_definesExt;
+    e.exec = EffResetDefine;
+    rc = host->register_effect(self, &e);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&t, 0, sizeof(t));
+    t.struct_size = sizeof(t);
+    t.kind = HOI4_TRIGGER_VAR_VALUE;
+    t.name = "check_define";
+    t.description = "Compare a game define value against an expression or variable.";
+    t.loc_key = "TRIGGER_CHECK_DEFINE";
+    t.flags = HOI4_REG_FLAG_ALLOW_MP;
+    t.user_data = &g_definesExt;
+    t.eval_var = TrgCheckDefine;
+    return host->register_trigger(self, &t);
+}
+#endif
+
 void BuiltinExtensions_RegisterAll(void)
 {
     PluginHost_RegisterBuiltin("builtin:math64", BuiltinMath64Init);
     PluginHost_RegisterBuiltin("builtin:world_inspector", BuiltinWorldInspectorInit);
+#ifndef HOI4_PLUGIN_HOST_TEST_MODE
+    PluginHost_RegisterBuiltin("builtin:defines", BuiltinDefinesInit);
+#endif
 }
