@@ -7,6 +7,7 @@
 > **Multiplayer Boundary**: External console command execution is automatically disabled in multiplayer games.
 
 ### Launching
+- **Auto-open on game start**: add `-out_console` (or `--out_console`, `-plugin-console`, `-debug`) to HOI4 launch options (e.g., Steam Launch Options); pass `-no_out_console` or `-no-plugin-console` to suppress auto-open
 - From inside the game console: run `debugconsole`
 - Or launch `hoi4_debug_console.exe` directly from `<HOI4_ROOT>\`
 

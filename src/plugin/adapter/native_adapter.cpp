@@ -426,7 +426,7 @@ void NativeAdapter_StartMonitor(void) {
 }
 void NativeAdapter_OpenLogConsole(void) {
     int count=0;wchar_t** arguments=CommandLineToArgvW(GetCommandLineW(),&count);bool enabled=true;
-    for(int i=1;arguments && i<count;++i)if(!_wcsicmp(arguments[i],L"-no-plugin-console"))enabled=false;
+    for(int i=1;arguments && i<count;++i)if(!_wcsicmp(arguments[i],L"-no-plugin-console")||!_wcsicmp(arguments[i],L"-no_out_console")||!_wcsicmp(arguments[i],L"--no_out_console"))enabled=false;
     if(arguments)LocalFree(arguments);
     if(!enabled)return;
     std::wstring helper=g_root+L"\\hoi4_debug_console.exe";

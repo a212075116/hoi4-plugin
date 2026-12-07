@@ -416,8 +416,18 @@ static DWORD WINAPI StartDebugService(LPVOID unused) {
     InterlockedExchange(&g_peerState, 1);
     Plugin_Log("[debugconsole] service ready pid=%lu game_thread=%lu protocol=1 peers=4 interactive=1 queue=32", GetCurrentProcessId(), g_thread);
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (i = 1; argv && i < argc; ++i) if (!_wcsicmp(argv[i], L"-debug") || !_wcsicmp(argv[i], L"-plugin-console")) autoOpen = 1;
-    for (i = 1; argv && i < argc; ++i) if (!_wcsicmp(argv[i], L"-no-plugin-console")) autoOpen = 0;
+    for (i = 1; argv && i < argc; ++i) {
+        if (!_wcsicmp(argv[i], L"-debug") || !_wcsicmp(argv[i], L"-plugin-console")
+            || !_wcsicmp(argv[i], L"-out_console") || !_wcsicmp(argv[i], L"--out_console")) {
+            autoOpen = 1;
+        }
+    }
+    for (i = 1; argv && i < argc; ++i) {
+        if (!_wcsicmp(argv[i], L"-no-plugin-console") || !_wcsicmp(argv[i], L"-no_out_console")
+            || !_wcsicmp(argv[i], L"--no_out_console")) {
+            autoOpen = 0;
+        }
+    }
     if (argv) LocalFree(argv);
     if (autoOpen) OpenHelper();
     return 0;

@@ -44,7 +44,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 1. Exit Hearts of Iron IV completely (never overwrite DLLs while the game is running).
 2. Copy `dist\D3DCOMPILER_47.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\` (no original game files need to be renamed or modified).
 3. Copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
-4. Launch the game normally. Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log` and loader logs to `<HOI4_ROOT>\reports\mod_loader.log`.
+4. Launch the game normally (add `-out_console` to Steam or shortcut launch options to auto-open the external debug console on startup). Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log` and loader logs to `<HOI4_ROOT>\reports\mod_loader.log`.
 
 ## Building from Source
 
