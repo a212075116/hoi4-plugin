@@ -1,7 +1,7 @@
 schema=1
 image_sha256=b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432
 contract=registry_v1
-runtime_registration=0
+runtime_registration=1
 static_token_count=10767
 effect.map=0x33e4960
 effect.register=0x589b10:48895c241048896c2418565741564883

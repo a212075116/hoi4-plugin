@@ -8,7 +8,71 @@
 #include "../plugin/SDK_RVA/common/log.h"
 
 static void LogPath(char* out, size_t n) {
-    _snprintf_s(out, n, _TRUNCATE, "%s/mod_loader_" CARRIER_LIBRARY ".log", LOADER_LOG_DIR);
+    Log_BuildReportPath(out, n, LOADER_LOG_FILE);
+}
+
+static const char* const kProxyNames[29] = {
+    "D3DAssemble",
+    "DebugSetMute",
+    "D3DCompile",
+    "D3DCompile2",
+    "D3DCompileFromFile",
+    "D3DCompressShaders",
+    "D3DCreateBlob",
+    "D3DCreateFunctionLinkingGraph",
+    "D3DCreateLinker",
+    "D3DDecompressShaders",
+    "D3DDisassemble",
+    "D3DDisassemble10Effect",
+    "D3DDisassemble11Trace",
+    "D3DDisassembleRegion",
+    "D3DGetBlobPart",
+    "D3DGetDebugInfo",
+    "D3DGetInputAndOutputSignatureBlob",
+    "D3DGetInputSignatureBlob",
+    "D3DGetOutputSignatureBlob",
+    "D3DGetTraceInstructionOffsets",
+    "D3DLoadModule",
+    "D3DPreprocess",
+    "D3DReadFileToBlob",
+    "D3DReflect",
+    "D3DReflectLibrary",
+    "D3DReturnFailure1",
+    "D3DSetBlobPart",
+    "D3DStripShader",
+    "D3DWriteBlobToFile"
+};
+
+static HMODULE g_self = NULL;
+static INIT_ONCE g_proxyInitOnce = INIT_ONCE_STATIC_INIT;
+static HMODULE g_realProxyModule = NULL;
+
+extern "C" {
+void* g_proxyProcs[29] = {};
+
+static BOOL CALLBACK ProxyInitCallback(PINIT_ONCE, PVOID, PVOID*) {
+    wchar_t sysDir[MAX_PATH];
+    wchar_t full[MAX_PATH];
+    UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    HMODULE real = NULL;
+    if (n > 0 && n + 20 < MAX_PATH) {
+        _snwprintf_s(full, _countof(full), _TRUNCATE, L"%s\\D3DCOMPILER_47.dll", sysDir);
+        real = LoadLibraryExW(full, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
+    if (real == NULL || real == g_self) return TRUE;
+    g_realProxyModule = real;
+    for (int i = 0; i < 29; ++i) {
+        FARPROC p = GetProcAddress(real, kProxyNames[i]);
+        if ((void*)p != NULL) InterlockedExchangePointer(&g_proxyProcs[i], (PVOID)(void*)p);
+    }
+    return TRUE;
+}
+
+void* ProxyResolve(unsigned int index) {
+    if (index >= 29) return NULL;
+    InitOnceExecuteOnce(&g_proxyInitOnce, ProxyInitCallback, NULL, NULL);
+    return g_proxyProcs[index];
+}
 }
 
 static void PLog(const char* fmt, ...) {
@@ -63,27 +127,22 @@ static void ReadFunctions(BYTE* image, std::vector<FuncRange>& out) {
     }
 }
 
-static unsigned long FunctionStart(const std::vector<FuncRange>& funcs, unsigned long rva) {
+static const FuncRange* FunctionOf(const std::vector<FuncRange>& funcs, unsigned long rva) {
     size_t lo = 0, hi = funcs.size();
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
         if (funcs[mid].begin <= rva) lo = mid + 1; else hi = mid;
     }
-    if (lo == 0) return 0;
+    if (lo == 0) return NULL;
     {
         const FuncRange& f = funcs[lo - 1];
-        return (rva < f.end) ? f.begin : 0;
+        return (rva < f.end) ? &f : NULL;
     }
 }
 
-static const FuncRange* FunctionOf(const std::vector<FuncRange>& funcs, unsigned long rva) {
-    unsigned long begin = FunctionStart(funcs, rva);
-    size_t i;
-    if (begin == 0) return NULL;
-    for (i = 0; i < funcs.size(); ++i) {
-        if (funcs[i].begin == begin) return &funcs[i];
-    }
-    return NULL;
+static unsigned long FunctionStart(const std::vector<FuncRange>& funcs, unsigned long rva) {
+    const FuncRange* f = FunctionOf(funcs, rva);
+    return f ? f->begin : 0;
 }
 
 static bool DecodeIndexTest(const BYTE* code, unsigned long rva, unsigned long* target) {
@@ -92,7 +151,7 @@ static bool DecodeIndexTest(const BYTE* code, unsigned long rva, unsigned long* 
         return true;
     }
     if (code[0] == 0x81 && code[1] == 0x3D &&
-        *(const unsigned*)(code + 3) == 0xFFFFFFFFu) {
+        *(const unsigned*)(code + 6) == 0xFFFFFFFFu) {
         *target = rva + 10 + *(const int*)(code + 2);
         return true;
     }
@@ -223,8 +282,7 @@ enum StartHow {
     ST_ATTACH = 0, ST_THREAD_ATTACH, ST_MSGLOOP, ST_GIVEUP, ST_NOWAKEUP, ST_FALLBACK
 };
 
-static HMODULE g_self = NULL;
-static DWORD g_attach_tick = 0;
+static ULONGLONG g_attach_tick = 0;
 static volatile LONG g_armed = 0;
 static volatile LONG g_started = 0;
 static unsigned long g_start_ms = 0;
@@ -236,7 +294,7 @@ static const unsigned long kDelayMs = 700;
 
 static const unsigned long kGiveUpMs = 30000;
 
-static unsigned long ProcessUptimeMs(void) { return GetTickCount() - g_attach_tick; }
+static unsigned long ProcessUptimeMs(void) { return (unsigned long)(GetTickCount64() - g_attach_tick); }
 
 static bool SafeToStart(void) {
     if (g_crt_rva != 0) return CrtReady();
@@ -434,7 +492,7 @@ static DWORD WINAPI Worker(void* param) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = instance;
-        g_attach_tick = GetTickCount();
+        g_attach_tick = GetTickCount64();
 #ifdef CARRIER_EARLY_THREAD
 
         CrtProbeLocate(GetModuleHandleW(NULL));

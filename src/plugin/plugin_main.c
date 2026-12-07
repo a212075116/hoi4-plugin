@@ -36,9 +36,11 @@
 static HMODULE g_self = NULL;
 
 void Plugin_Log(const char* fmt, ...) {
+    char path[MAX_PATH];
     va_list arguments;
+    Log_BuildReportPath(path, sizeof(path), LOADER_LOG_FILE);
     va_start(arguments, fmt);
-    Log_AppendV(LOADER_LOG_DIR "/mod_loader_" CARRIER_LIBRARY ".log", fmt, arguments);
+    Log_AppendV(path, fmt, arguments);
     va_end(arguments);
 }
 
@@ -82,6 +84,7 @@ static void VerifyClassStructure(void)
                (void*)obj, *(void**)obj, *(void**)(obj + 8), ok);
 }
 
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
 static int ScanKnownArrays(void)
 {
     static const struct { const char* name; int symbol; } kKnown[] = {
@@ -103,8 +106,9 @@ static int ScanKnownArrays(void)
     int total = 0;
 
     if (base == NULL) return 0;
+    if (!ConsoleCmd_IsReadable(img + RVA_GS_GLOBAL, sizeof(void*))) return 0;
     obj = (unsigned char*)(*(void**)(img + RVA_GS_GLOBAL));
-    if (obj == NULL) return 0;
+    if (obj == NULL || !ConsoleCmd_IsReadable(obj, 0x1200)) return 0;
 
     for (off = 0; off + 24 <= 0x1200; off += 8) {
         unsigned long long ptr = *(unsigned long long*)(obj + off);
@@ -134,6 +138,7 @@ static int ScanKnownArrays(void)
     }
     return total;
 }
+#endif
 
 static int RegisterLanguageStep(void)
 {
@@ -208,7 +213,11 @@ static DWORD WINAPI PluginThread(LPVOID p)
     static const char* capabilities[] = {
         "achievement.source", "achievement.compatibility", "achievement.ui", "redirect.files", "redirect.process", "console.commands",
         "registration.effects.camera", "registration.effects.date", "registration.effects.variable64", "registration.effects.array64", "registration.effects.loadgame", "registration.effects.language",
-        "registration.triggers.demo", "registration.triggers.array64", "commands.camera", "commands.camera.read", "commands.clock", "commands.crash", "commands.achievement", "ui.date"
+        "registration.triggers.demo", "registration.triggers.array64", "commands.camera", "commands.camera.read", "commands.clock",
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
+        "commands.crash",
+#endif
+        "commands.achievement", "ui.date"
     };
     (void)p;
     Plugin_Log("[plugin] thread start, pid=%lu", (unsigned long)GetCurrentProcessId());
@@ -313,11 +322,13 @@ static DWORD WINAPI PluginThread(LPVOID p)
             Plugin_Log("[plugin] GameDate_RegisterCommands -> %d", n);
             NativeAdapter_Report("commands.clock", n == 5, n == 5 ? "FIVE_COMMANDS_REGISTERED" : NativeAdapter_GroupReady(NG_GAMEDATE) ? "REGISTRATION_INCOMPLETE" : NativeAdapter_GroupDiagnostic(NG_GAMEDATE));
         }
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
         {
             int n = CrashTest_RegisterCommands();
             Plugin_Log("[plugin] CrashTest_RegisterCommands -> %d", n);
             NativeAdapter_Report("commands.crash", n == 2, n == 2 ? "TWO_COMMANDS_REGISTERED" : "REGISTRATION_INCOMPLETE");
         }
+#endif
         if (GroupAvailable(NG_ACHIEVEMENT, "commands.achievement")) {
             source = AchievementProbe_RegisterCommands(); compat = AchievementCompat_RegisterCommands(); ui = AchievementUi_RegisterCommands();
             Plugin_Log("[plugin] AchievementProbe_RegisterCommands -> %d", source);
@@ -330,7 +341,9 @@ static DWORD WINAPI PluginThread(LPVOID p)
     } else {
         GroupAvailable(NG_CONSOLE, "commands.camera.read");
         GroupAvailable(NG_CONSOLE, "commands.clock");
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
         GroupAvailable(NG_CONSOLE, "commands.crash");
+#endif
         GroupAvailable(NG_CONSOLE, "commands.achievement");
     }
 
@@ -340,15 +353,17 @@ static DWORD WINAPI PluginThread(LPVOID p)
         NativeAdapter_Report("ui.date", r > 0, r > 0 ? "READY" : "INIT_FAILED");
     }
 
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
     if (NativeAdapter_GroupReady(NG_DIAG)) {
         int round;
         int found = 0;
-        for (round = 0; round < 2400 && found == 0; ++round) {
+        for (round = 0; round < 60 && found == 0; ++round) {
             found = ScanKnownArrays();
             if (found == 0) Sleep(1000);
         }
         if (found == 0) Plugin_Log("[scan] no known class array found");
     }
+#endif
     return 0;
 }
 

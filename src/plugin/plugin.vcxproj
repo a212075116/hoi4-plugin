@@ -15,7 +15,6 @@
     <VCProjectVersion>17.0</VCProjectVersion>
     <ProjectGuid>{A1B2C3D4-0002-4E5F-9A8B-000000000002}</ProjectGuid>
     <RootNamespace>plugin</RootNamespace>
-    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -105,6 +104,10 @@
     <ClCompile Include="SDK_RVA\minihook\src\hde\hde64.c" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="plugin.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\version.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_compat.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_probe.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_ui.h" />
@@ -143,6 +146,14 @@
   <ItemGroup>
     <None Include="SDK_RVA\variable64\variable64_language.inc" />
     <None Include="SDK_RVA\variable64\variable64_debt.inc" />
+    <None Include="SDK_RVA\variable64\array64_durable_snapshot.c" />
+    <None Include="SDK_RVA\variable64\array64_existing_transaction.c" />
+    <None Include="SDK_RVA\variable64\array64_group_readonly.c" />
+    <None Include="SDK_RVA\variable64\array64_ownership_gate.c" />
+    <None Include="SDK_RVA\variable64\array64_recovery.c" />
+    <None Include="SDK_RVA\variable64\array64_shape_journal.c" />
+    <None Include="SDK_RVA\variable64\array64_shape_transaction.c" />
+    <None Include="SDK_RVA\variable64\native_array_readonly.c" />
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

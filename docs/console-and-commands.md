@@ -78,7 +78,9 @@ All commands below are registered into the standard HOI4 console (and accessible
 | `achievementsource` | `achsource` | *(none)* | Read achievement definition source status |
 | `achievementui` | `achui` | *(none)* | Read achievement frontend UI status |
 
-### Crash Reporter Diagnostics
+### Crash Reporter Diagnostics (Dev Builds Only)
+
+> Disabled in default `Release` builds; only registered in `Debug` or when compiled with `HOI4_PLUGIN_ENABLE_DEV_TOOLS`.
 
 | Command | Alias | Arguments | Description |
 |---|---|---|---|

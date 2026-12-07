@@ -351,7 +351,7 @@ static void Logs(std::wstring root) {
         tails.push_back({std::wstring(docs) + L"\\Paradox Interactive\\Hearts of Iron IV\\logs\\game.log"});
         tails.push_back({std::wstring(docs) + L"\\Paradox Interactive\\Hearts of Iron IV\\logs\\error.log"});
     } else { tails.push_back({L""}); tails.push_back({L""}); }
-    tails.push_back({root + L"\\reports\\mod_loader_tbb.log"});
+    tails.push_back({root + L"\\reports\\mod_loader.log"});
     tails.push_back({root + L"\\hoi4plugin_function_log.log"});
     if (!g_logDirectory.empty()) {
         tails.clear();

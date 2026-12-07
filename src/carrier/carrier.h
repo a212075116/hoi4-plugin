@@ -1,5 +1,5 @@
 #pragma once
 
-#define LOADER_LOG_DIR "D:/SteamLibrary/steamapps/common/Hearts of Iron IV/reports"
-#define CARRIER_LIBRARY "tbb"
-#define CARRIER_REAL "tbb_real"
+#define LOADER_LOG_SUBDIR "reports"
+#define LOADER_LOG_FILE "mod_loader.log"
+#define CARRIER_LIBRARY "D3DCOMPILER_47"

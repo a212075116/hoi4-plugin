@@ -1,0 +1,34 @@
+#include <winver.h>
+#include "../version.h"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION HOI4_PLUGIN_VER_MAJOR,HOI4_PLUGIN_VER_MINOR,HOI4_PLUGIN_VER_PATCH,HOI4_PLUGIN_VER_BUILD
+ PRODUCTVERSION HOI4_PLUGIN_VER_MAJOR,HOI4_PLUGIN_VER_MINOR,HOI4_PLUGIN_VER_PATCH,HOI4_PLUGIN_VER_BUILD
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "HOI4 Native Plugin Carrier (D3DCOMPILER_47 Proxy)"
+            VALUE "FileVersion", HOI4_PLUGIN_VER_STR
+            VALUE "InternalName", "D3DCOMPILER_47"
+            VALUE "LegalCopyright", HOI4_PLUGIN_LEGAL
+            VALUE "OriginalFilename", "D3DCOMPILER_47.dll"
+            VALUE "ProductName", HOI4_PLUGIN_PRODUCT
+            VALUE "ProductVersion", HOI4_PLUGIN_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -8,18 +8,25 @@
 #include "../common/plugin_log.h"
 
 static int g_hookInit = 0;
+static SRWLOCK g_hookInitLock = SRWLOCK_INIT;
 
 int InlineHook_Init(void)
 {
     MH_STATUS st;
 
-    if (g_hookInit) return 1;
+    AcquireSRWLockExclusive(&g_hookInitLock);
+    if (g_hookInit) {
+        ReleaseSRWLockExclusive(&g_hookInitLock);
+        return 1;
+    }
     st = MH_Initialize();
     if (st != MH_OK) {
+        ReleaseSRWLockExclusive(&g_hookInitLock);
         Plugin_Log("[hook] MH_Initialize failed: %s", MH_StatusToString(st));
         return 0;
     }
     g_hookInit = 1;
+    ReleaseSRWLockExclusive(&g_hookInitLock);
     Plugin_Log("[hook] MinHook initialized");
     return 1;
 }

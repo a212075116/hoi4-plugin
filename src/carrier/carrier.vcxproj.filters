@@ -10,6 +10,12 @@
     <ClCompile Include="carrier_loader.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <MASM Include="d3dcompiler_proxy.asm">
+      <Filter>src</Filter>
+    </MASM>
+    <None Include="carrier.def">
+      <Filter>src</Filter>
+    </None>
     <ClInclude Include="..\plugin\SDK_RVA\common\log.h"><Filter>src</Filter></ClInclude>
     <ClInclude Include="carrier.h">
       <Filter>src</Filter>

@@ -19,9 +19,11 @@ typedef char assert_cmdstring[(sizeof(CmdString) == 32) ? 1 : -1];
 typedef char assert_cmdentry [(sizeof(CmdEntry)  == 456) ? 1 : -1];
 
 static void ConsoleCmd_DefaultLog(const char* fmt, ...) {
+    char path[MAX_PATH];
     va_list arguments;
+    Log_BuildReportPath(path, sizeof(path), "console_cmd.log");
     va_start(arguments, fmt);
-    Log_AppendV(LOADER_LOG_DIR "/console_cmd.log", fmt, arguments);
+    Log_AppendV(path, fmt, arguments);
     va_end(arguments);
 }
 

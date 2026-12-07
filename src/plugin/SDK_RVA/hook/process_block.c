@@ -20,8 +20,8 @@ typedef BOOL (WINAPI *CreateProcessWFn)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES,
 static CreateProcessAFn g_originalCreateProcessA = NULL;
 static CreateProcessWFn g_originalCreateProcessW = NULL;
 static int g_hookInstalled = 0;
-static int g_blockingEnabled = 1;
-static int g_blockedProcessCount = 0;
+static volatile LONG g_blockingEnabled = 1;
+static volatile LONG g_blockedProcessCount = 0;
 
 static int ProcBlock_CharsEqualIgnoreCase(char a, char b)
 {
@@ -100,10 +100,10 @@ static BOOL WINAPI Hook_CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBU
         return g_originalCreateProcessA(app, cmd, pa, ta, inherit, flags, env, cwd, si, pi);
     }
     ++g_hookReentry;
-    hit = (g_blockingEnabled && ShouldBlockA(app, cmd));
+    hit = (InterlockedCompareExchange(&g_blockingEnabled, 0, 0) && ShouldBlockA(app, cmd));
     if (hit) {
-        ++g_blockedProcessCount;
-        Plugin_Log("[pblock] blocked #%d A: %s", g_blockedProcessCount, cmd != NULL ? cmd : "(null)");
+        LONG blocked = InterlockedIncrement(&g_blockedProcessCount);
+        Plugin_Log("[pblock] blocked #%ld A: %s", blocked, cmd != NULL ? cmd : "(null)");
         ClearProcessInfo(pi);
         SetLastError(ERROR_ACCESS_DENIED);
     }
@@ -122,10 +122,10 @@ static BOOL WINAPI Hook_CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRI
         return g_originalCreateProcessW(app, cmd, pa, ta, inherit, flags, env, cwd, si, pi);
     }
     ++g_hookReentry;
-    hit = (g_blockingEnabled && ShouldBlockW(app, cmd));
+    hit = (InterlockedCompareExchange(&g_blockingEnabled, 0, 0) && ShouldBlockW(app, cmd));
     if (hit) {
-        ++g_blockedProcessCount;
-        Plugin_Log("[pblock] blocked #%d W", g_blockedProcessCount);
+        LONG blocked = InterlockedIncrement(&g_blockedProcessCount);
+        Plugin_Log("[pblock] blocked #%ld W", blocked);
         ClearProcessInfo(pi);
         SetLastError(ERROR_ACCESS_DENIED);
     }
@@ -175,6 +175,6 @@ int ProcBlock_Install(void)
 
 int ProcBlock_Installed(void) { return g_hookInstalled; }
 int ProcBlock_Complete(void) { return g_hookInstalled && g_originalCreateProcessA != NULL && g_originalCreateProcessW != NULL; }
-int ProcBlock_BlockedCount(void) { return g_blockedProcessCount; }
-void ProcBlock_SetEnabled(int on) { g_blockingEnabled = on ? 1 : 0; }
-int ProcBlock_Enabled(void) { return g_blockingEnabled; }
+int ProcBlock_BlockedCount(void) { return (int)InterlockedCompareExchange(&g_blockedProcessCount, 0, 0); }
+void ProcBlock_SetEnabled(int on) { InterlockedExchange(&g_blockingEnabled, on ? 1 : 0); }
+int ProcBlock_Enabled(void) { return (int)InterlockedCompareExchange(&g_blockingEnabled, 0, 0); }

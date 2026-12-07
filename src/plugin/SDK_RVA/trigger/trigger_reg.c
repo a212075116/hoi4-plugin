@@ -140,7 +140,7 @@ static void* Trigger_FindEntry(void* object, int id)
 static int Trigger_StaticTokenId(int id)
 {
     unsigned char* img = Trigger_Image();
-    int i;
+    unsigned int i;
     if (img == NULL || id == 0) return 0;
     if (!NativeMemory_IsReadable(img + RVA_STATIC_TOKENS, (size_t)STATIC_TOKEN_COUNT * 72)) return 1;
     for (i = 0; i < STATIC_TOKEN_COUNT; ++i) {

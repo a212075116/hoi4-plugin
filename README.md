@@ -17,12 +17,13 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 
 | Path | Description |
 |---|---|
-| `src/carrier/` | Loader DLL (`tbb.dll`) that forwards standard `tbb_real.dll` exports and loads the plugin |
+| `src/carrier/` | Loader DLL (`D3DCOMPILER_47.dll`) that dynamically proxies system `D3DCOMPILER_47.dll` (29 exports, no game-file renaming) and loads the plugin |
 | `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
 | `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
 | `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
-| `dist/` | Ready-to-deploy `Release\|x64` binaries (`tbb.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` |
+| `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` |
 | `docs/` | User, modder, and C API interface documentation |
+| `Directory.Build.props` | Unified MSBuild settings (Windows SDK `10.0`, static `/MT`, hardening flags) |
 | `hoi4-plugin.sln` | Visual Studio 2022 (`v143`, x64) solution file |
 | `LICENSE` | GNU General Public License v3.0 |
 
@@ -31,27 +32,26 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 | HOI4 Version | `hoi4.exe` SHA-256 | Profile Status |
 |---|---|---|
 | **1.19.3** | `7dc947be34970da1e1c787bcddbe7f62b610ff258aebf8f06aa8b348f3a031d5` | Enabled & verified (`approve.*=1`) |
-| **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | Pre-verified candidate (`approve.*=0`; enable after your own runtime check) |
+| **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | Enabled & verified (`approve.*=1`) |
 
 > Game updates require matching SHA-256 profiles under `<HOI4_ROOT>\hoi4-plugin\bindings\` (or `<HOI4_ROOT>\hoi4plugins\bindings\`).
 
 ## Installation (Pre-Built `dist/`)
 
 1. Exit Hearts of Iron IV completely (never overwrite DLLs while the game is running).
-2. Back up the original `<HOI4_ROOT>\tbb.dll` as **`<HOI4_ROOT>\tbb_real.dll`** if not already backed up. Do **not** modify `tbb_real.dll`.
-3. Copy `dist\tbb.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\`.
-4. Copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
-5. Launch the game normally. Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log`.
+2. Copy `dist\D3DCOMPILER_47.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\` (no original game files need to be renamed or modified).
+3. Copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
+4. Launch the game normally. Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log` and loader logs to `<HOI4_ROOT>\reports\mod_loader.log`.
 
 ## Building from Source
 
-Requirements: Visual Studio 2022 (`v143` toolset), Windows 10/11 SDK (`10.0.26100.0` or compatible), x64.
+Requirements: Visual Studio 2022 (`v143` toolset with MASM), Windows 10/11 SDK (`10.0`), x64. All targets link statically (`/MT`) with no external VC++ Redistributable dependency.
 
 ```bat
 msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-Compiled binaries are emitted to `build\Release\` (`tbb.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`).
+Compiled binaries are emitted to `build\Release\` (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`).
 
 ## Interface Documentation
 

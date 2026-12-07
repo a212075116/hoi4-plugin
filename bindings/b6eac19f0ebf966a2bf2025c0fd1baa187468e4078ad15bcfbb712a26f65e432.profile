@@ -5,4 +5,4 @@ camera_pointer=0x760
 height=0x69c
 minimum=0x6d0
 maximum=0x6d4
-runtime_read=0
+runtime_read=1

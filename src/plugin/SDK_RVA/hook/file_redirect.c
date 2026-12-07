@@ -22,10 +22,10 @@ static CreateFileAFn      g_origCreateFileA = NULL;
 static CreateDirectoryWFn g_origCreateDirW  = NULL;
 static CreateDirectoryAFn g_origCreateDirA  = NULL;
 static volatile LONG      g_hookInstalled = 0;
-static int                g_redirectEnabled = 1;
+static volatile LONG      g_redirectEnabled = 1;
 static char               g_gameRootPath[CRASHPATH_MAX];
 static char               g_redirectSourcePrefix[CRASHPATH_MAX];
-static int                g_redirectHitCount = 0;
+static volatile LONG      g_redirectHitCount = 0;
 
 typedef struct RedirectIatSlot {
     void** slot;
@@ -59,13 +59,6 @@ static void TrimSlash(char* s)
 static void WideToAnsi(const WCHAR* w, char* out, int cap)
 {
     int n = WideCharToMultiByte(CP_ACP, 0, w, -1, out, cap - 1, NULL, NULL);
-    if (n <= 0) { out[0] = 0; return; }
-    out[cap - 1] = 0;
-}
-
-static void AnsiToWide(const char* a, WCHAR* out, int cap)
-{
-    int n = MultiByteToWideChar(CP_ACP, 0, a, -1, out, cap - 1);
     if (n <= 0) { out[0] = 0; return; }
     out[cap - 1] = 0;
 }
@@ -132,18 +125,105 @@ static int RedirectA(const char* name, char* out, int cap, int* didRedirect)
     return 1;
 }
 
+static WCHAR              g_gameRootPathW[CRASHPATH_MAX];
+static WCHAR              g_redirectSourcePrefixW[CRASHPATH_MAX];
+static size_t             g_redirectSourcePrefixWLen = 0;
+static volatile LONG      g_widePathsReady = 0;
+static SRWLOCK            g_widePathsLock = SRWLOCK_INIT;
+
+static void NormalizeSlashesW(WCHAR* s)
+{
+    while (*s != 0) {
+        if (*s == L'/') *s = L'\\';
+        ++s;
+    }
+}
+
+static void TrimSlashW(WCHAR* s)
+{
+    size_t n = wcslen(s);
+    while (n > 0 && (s[n - 1] == L'\\' || s[n - 1] == L'/')) { s[n - 1] = 0; --n; }
+}
+
+static int StartsWithNoCasePathW(const WCHAR* s, const WCHAR* prefix)
+{
+    size_t i = 0;
+    while (prefix[i] != 0) {
+        WCHAR a = s[i];
+        WCHAR b = prefix[i];
+        if (a == L'/') a = L'\\';
+        if (b == L'/') b = L'\\';
+        if (a >= L'A' && a <= L'Z') a = (WCHAR)(a - L'A' + L'a');
+        if (b >= L'A' && b <= L'Z') b = (WCHAR)(b - L'A' + L'a');
+        if (a != b) return 0;
+        ++i;
+    }
+    return 1;
+}
+
+static void EnsureWidePaths(void)
+{
+    WCHAR docs[CRASHPATH_MAX];
+    DWORD length;
+    WCHAR* slash;
+    if (InterlockedCompareExchange(&g_widePathsReady, 0, 0) != 0) return;
+    AcquireSRWLockExclusive(&g_widePathsLock);
+    if (g_widePathsReady == 0) {
+        g_gameRootPathW[0] = 0;
+        g_redirectSourcePrefixW[0] = 0;
+        g_redirectSourcePrefixWLen = 0;
+        length = GetModuleFileNameW(NULL, g_gameRootPathW, CRASHPATH_MAX);
+        if (length > 0 && length < CRASHPATH_MAX) {
+            slash = wcsrchr(g_gameRootPathW, L'\\');
+            if (slash == NULL) slash = wcsrchr(g_gameRootPathW, L'/');
+            if (slash != NULL) *slash = 0;
+            NormalizeSlashesW(g_gameRootPathW);
+            TrimSlashW(g_gameRootPathW);
+        } else {
+            g_gameRootPathW[0] = 0;
+        }
+        docs[0] = 0;
+        if (FAILED(SHGetFolderPathW(NULL, 0x0005, NULL, 0, docs))) {
+            docs[0] = 0;
+        }
+        if (docs[0] == 0) {
+            DWORD n = GetEnvironmentVariableW(L"USERPROFILE", docs, CRASHPATH_MAX);
+            if (n == 0 || n >= CRASHPATH_MAX) docs[0] = 0;
+            if (docs[0] != 0) wcsncat_s(docs, CRASHPATH_MAX, L"\\Documents", _TRUNCATE);
+        }
+        if (docs[0] != 0) {
+            wcsncat_s(docs, CRASHPATH_MAX, L"\\Paradox Interactive\\Hearts of Iron IV\\crashes", _TRUNCATE);
+            NormalizeSlashesW(docs);
+            TrimSlashW(docs);
+            wcsncpy_s(g_redirectSourcePrefixW, CRASHPATH_MAX, docs, _TRUNCATE);
+            g_redirectSourcePrefixWLen = wcslen(g_redirectSourcePrefixW);
+        }
+        InterlockedExchange(&g_widePathsReady, 1);
+    }
+    ReleaseSRWLockExclusive(&g_widePathsLock);
+}
+
 static int Redirect(const WCHAR* name, WCHAR* out, int cap, int* didRedirect)
 {
-    char ansi[CRASHPATH_MAX];
-    char built[CRASHPATH_MAX * 2];
-    int did = 0;
-    WideToAnsi(name, ansi, CRASHPATH_MAX);
-    if (ansi[0] == 0) return 0;
-    if (!RedirectA(ansi, built, CRASHPATH_MAX * 2, &did)) return 0;
-    AnsiToWide(built, out, cap);
-    if (out[0] == 0) return 0;
-    if (didRedirect != NULL) *didRedirect = did;
-    return did;
+    const WCHAR* rest;
+    if (didRedirect != NULL) *didRedirect = 0;
+    if (name == NULL || out == NULL || cap <= 0) return 0;
+    if (InterlockedCompareExchange(&g_redirectEnabled, 0, 0) == 0) return 0;
+    if (InterlockedCompareExchange(&g_hookInstalled, 0, 0) == 0) return 0;
+    EnsureWidePaths();
+    if (g_redirectSourcePrefixWLen == 0 || g_gameRootPathW[0] == 0) return 0;
+    if (!StartsWithNoCasePathW(name, g_redirectSourcePrefixW)) return 0;
+    rest = name + g_redirectSourcePrefixWLen;
+    if (*rest != L'\\' && *rest != L'/') return 0;
+    ++rest;
+    if (*rest == 0) return 0;
+    out[0] = 0;
+    if (wcsncat_s(out, (size_t)cap, g_gameRootPathW, _TRUNCATE) != 0) return 0;
+    if (wcsncat_s(out, (size_t)cap, L"\\crashes\\", _TRUNCATE) != 0) return 0;
+    if (wcsncat_s(out, (size_t)cap, rest, _TRUNCATE) != 0) return 0;
+    NormalizeSlashesW(out);
+    if (didRedirect != NULL) *didRedirect = 1;
+    return 1;
 }
 
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share,
@@ -153,8 +233,8 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share,
     WCHAR mapped[CRASHPATH_MAX];
     int did = 0;
     if (name != NULL && Redirect(name, mapped, CRASHPATH_MAX, &did) && did) {
-        ++g_redirectHitCount;
-        Plugin_Log("[redir] CreateFileW #%d -> %ls", g_redirectHitCount, mapped);
+        LONG hit = InterlockedIncrement(&g_redirectHitCount);
+        Plugin_Log("[redir] CreateFileW #%ld -> %ls", hit, mapped);
         return g_origCreateFileW(mapped, access, share, sa, disp, flags, tmpl);
     }
     return g_origCreateFileW(name, access, share, sa, disp, flags, tmpl);
@@ -167,8 +247,8 @@ static HANDLE WINAPI Hook_CreateFileA(LPCSTR name, DWORD access, DWORD share,
     char built[CRASHPATH_MAX * 2];
     int did = 0;
     if (RedirectA(name, built, CRASHPATH_MAX * 2, &did) && did) {
-        ++g_redirectHitCount;
-        Plugin_Log("[redir] CreateFileA #%d -> %s", g_redirectHitCount, built);
+        LONG hit = InterlockedIncrement(&g_redirectHitCount);
+        Plugin_Log("[redir] CreateFileA #%ld -> %s", hit, built);
         return g_origCreateFileA(built, access, share, sa, disp, flags, tmpl);
     }
     return g_origCreateFileA(name, access, share, sa, disp, flags, tmpl);
@@ -179,8 +259,8 @@ static BOOL WINAPI Hook_CreateDirectoryW(LPCWSTR name, LPSECURITY_ATTRIBUTES sa)
     WCHAR mapped[CRASHPATH_MAX];
     int did = 0;
     if (name != NULL && Redirect(name, mapped, CRASHPATH_MAX, &did) && did) {
-        ++g_redirectHitCount;
-        Plugin_Log("[redir] CreateDirectoryW #%d -> %ls", g_redirectHitCount, mapped);
+        LONG hit = InterlockedIncrement(&g_redirectHitCount);
+        Plugin_Log("[redir] CreateDirectoryW #%ld -> %ls", hit, mapped);
         return g_origCreateDirW(mapped, sa);
     }
     return g_origCreateDirW(name, sa);
@@ -191,8 +271,8 @@ static BOOL WINAPI Hook_CreateDirectoryA(LPCSTR name, LPSECURITY_ATTRIBUTES sa)
     char built[CRASHPATH_MAX * 2];
     int did = 0;
     if (RedirectA(name, built, CRASHPATH_MAX * 2, &did) && did) {
-        ++g_redirectHitCount;
-        Plugin_Log("[redir] CreateDirectoryA #%d -> %s", g_redirectHitCount, built);
+        LONG hit = InterlockedIncrement(&g_redirectHitCount);
+        Plugin_Log("[redir] CreateDirectoryA #%ld -> %s", hit, built);
         return g_origCreateDirA(built, sa);
     }
     return g_origCreateDirA(name, sa);
@@ -335,5 +415,5 @@ int FileRedirect_Install(void)
 int FileRedirect_Installed(void) { return (int)InterlockedCompareExchange(&g_hookInstalled, 0, 0); }
 const char* FileRedirect_GameRoot(void) { return g_gameRootPath; }
 const char* FileRedirect_SourcePrefix(void) { return g_redirectSourcePrefix; }
-void FileRedirect_SetEnabled(int on) { g_redirectEnabled = on ? 1 : 0; }
-int FileRedirect_Enabled(void) { return g_redirectEnabled; }
+void FileRedirect_SetEnabled(int on) { InterlockedExchange(&g_redirectEnabled, on ? 1 : 0); }
+int FileRedirect_Enabled(void) { return (int)InterlockedCompareExchange(&g_redirectEnabled, 0, 0); }

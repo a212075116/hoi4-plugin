@@ -126,12 +126,12 @@ DWORD ConsoleManagerRva(const std::wstring& exe, DWORD imageSize, std::string& e
         cachedPath = exe; cachedInfo = after; cachedSha = sha;
     }
     size_t slash = exe.find_last_of(L"\\/");
-    std::wstring baseDir = exe.substr(0, slash == std::wstring::npos ? 0 : slash + 1);
+    std::wstring root = exe.substr(0, slash == std::wstring::npos ? 0 : slash + 1);
     std::wstring shaW(cachedSha.begin(), cachedSha.end());
-    std::wstring profile = baseDir + L"hoi4-plugin\\bindings\\" + shaW + L".symbols";
+    std::wstring profile = root + L"hoi4-plugin\\bindings\\" + shaW + L".symbols";
     std::ifstream file(profile, std::ios::binary);
     if (!file) {
-        profile = baseDir + L"hoi4plugins\\bindings\\" + shaW + L".symbols";
+        profile = root + L"hoi4plugins\\bindings\\" + shaW + L".symbols";
         file.open(profile, std::ios::binary);
     }
     if (!file) { error = "Console binding: PROFILE_UNREADABLE"; return 0; }

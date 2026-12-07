@@ -17,12 +17,13 @@
 
 | 路径 | 说明 |
 |---|---|
-| `src/carrier/` | 载体 DLL（`tbb.dll`），转发原版 `tbb_real.dll` 导出并加载主插件 |
+| `src/carrier/` | 载体 DLL（`D3DCOMPILER_47.dll`），动态代理系统目录原版 `D3DCOMPILER_47.dll`（29 项导出、免重命名原游戏文件）并加载主插件 |
 | `src/plugin/` | 主插件 DLL（`hoi4_mod_plugin.dll`）与各 C/C++ 功能模块 |
 | `src/debug_console/` | 独立进程外部调试控制台（`hoi4_debug_console.exe`） |
 | `bindings/` | 按游戏版本 SHA-256 命名的配置资料（`.profile`、`.registry`、`.symbols`） |
-| `dist/` | 预编译即用版 `Release\|x64` 产物（`tbb.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）与 `bindings/`（不纳入 Git，可直接用于发布或部署） |
+| `dist/` | 预编译即用版 `Release\|x64` 静态运行库（`/MT`）产物（`D3DCOMPILER_47.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）与 `bindings/`（不纳入 Git，可直接用于发布或部署） |
 | `docs/` | 面向玩家、Mod 作者与 C/C++ 扩展开发者的接口文档 |
+| `Directory.Build.props` | 统一 MSBuild 属性（Windows SDK `10.0`、静态 `/MT`、安全链接选项） |
 | `hoi4-plugin.sln` | Visual Studio 2022（`v143`，x64）解决方案文件 |
 | `LICENSE` | GNU General Public License v3.0 协议全文 |
 
@@ -31,27 +32,26 @@
 | HOI4 版本 | `hoi4.exe` SHA-256 | 配置状态 |
 |---|---|---|
 | **1.19.3** | `7dc947be34970da1e1c787bcddbe7f62b610ff258aebf8f06aa8b348f3a031d5` | 已启用并验证（`approve.*=1`） |
-| **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | 候选配置已就绪（`approve.*=0`，完成本地运行核验后可自行开启） |
+| **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | 已启用并验证（`approve.*=1`） |
 
 > 游戏版本更新后需同步更新 `<HOI4_ROOT>\hoi4-plugin\bindings\`（或 `<HOI4_ROOT>\hoi4plugins\bindings\`）下的对应 SHA-256 配置。
 
 ## 快速安装（使用预编译 `dist/`）
 
 1. 完全退出《钢铁雄心 IV》（切勿在游戏运行时覆盖 DLL）。
-2. 若尚未备份，先将游戏根目录原版 `tbb.dll` 备份/重命名为 **`tbb_real.dll`**；切勿修改 `tbb_real.dll`。
-3. 将 `dist\tbb.dll`、`dist\hoi4_mod_plugin.dll`、`dist\hoi4_debug_console.exe` 复制到 `<HOI4_ROOT>\`。
-4. 将 `dist\bindings\` 复制到 `<HOI4_ROOT>\hoi4-plugin\bindings\`（插件优先读取 `hoi4-plugin\bindings\`，若不存在则回退读取 `hoi4plugins\bindings\`）。
-5. 正常启动游戏即可；运行期模块状态会输出至 `<HOI4_ROOT>\hoi4plugin_function_log.log`。
+2. 将 `dist\D3DCOMPILER_47.dll`、`dist\hoi4_mod_plugin.dll`、`dist\hoi4_debug_console.exe` 直接复制到 `<HOI4_ROOT>\`（无需修改或重命名任何原版游戏文件）。
+3. 将 `dist\bindings\` 复制到 `<HOI4_ROOT>\hoi4-plugin\bindings\`（插件优先读取 `hoi4-plugin\bindings\`，若不存在则回退读取 `hoi4plugins\bindings\`）。
+4. 正常启动游戏即可；运行期模块状态输出至 `<HOI4_ROOT>\hoi4plugin_function_log.log`，载体与插件日志自动输出至 `<HOI4_ROOT>\reports\mod_loader.log`。
 
 ## 从源码构建
 
-构建环境：Visual Studio 2022（`v143` 工具集）、Windows 10/11 SDK（`10.0.26100.0` 或兼容版本）、x64。
+构建环境：Visual Studio 2022（`v143` 工具集含 MASM）、Windows 10/11 SDK（`10.0`）、x64。全部产物静态链接运行库（`/MT`），不依赖外部 VC++ Redistributable。
 
 ```bat
 msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-构建产物输出至 `build\Release\`（`tbb.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）。
+构建产物输出至 `build\Release\`（`D3DCOMPILER_47.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）。
 
 ## 接口文档
 

@@ -105,9 +105,28 @@ static int a64_read(void* self,const TriggerScopeView* view,unsigned int offset,
     if(count_index&&status==2){*out=n*100000LL;return 1;}return status==1;
 }
 
+static int a64_resolve_root(char out[MAX_PATH])
+{
+    const char* root=FileRedirect_GameRoot();
+    if(root&&root[0]!=0)return strcpy_s(out,MAX_PATH,root)==0;
+    {
+        DWORD n=GetModuleFileNameA(NULL,out,MAX_PATH);
+        char* slash;
+        if(n==0||n>=MAX_PATH)return 0;
+        slash=strrchr(out,'\\');
+        if(!slash)slash=strrchr(out,'/');
+        if(!slash)return 0;
+        *slash=0;
+        return out[0]!=0;
+    }
+}
+
 static int a64_path(const char* scope,const char* name,char path[MAX_PATH])
 {
-    char folder[MAX_PATH];const char* root=FileRedirect_GameRoot();if(!root||strlen(root)>150)return 0;
+    char root[MAX_PATH],folder[MAX_PATH];
+    if(!a64_resolve_root(root)||strlen(root)>150)return 0;
+    sprintf_s(folder,sizeof(folder),"%s/reports",root);
+    if(!CreateDirectoryA(folder,NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return 0;
     sprintf_s(folder,sizeof(folder),"%s/reports/array64_journal",root);
     if(!CreateDirectoryA(folder,NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return 0;
     sprintf_s(folder,sizeof(folder),"%s/reports/array64_journal/%s",root,scope+6);

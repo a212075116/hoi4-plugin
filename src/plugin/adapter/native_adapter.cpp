@@ -18,7 +18,8 @@
 namespace {
 struct Section { DWORD rva, bytes, mapped, flags, raw; };
 struct Profile { unsigned camera=0, height=0, minimum=0, maximum=0; bool read=false; };
-struct Binding { DWORD ingame=0, frontend=0, getter=0; unsigned slot=0; BYTE code[8]={}; };
+struct TableDigest { DWORD table=0, colRva=0; BYTE col[24]={}; bool valid=false; };
+struct Binding { DWORD ingame=0, frontend=0, getter=0; unsigned slot=0; BYTE code[8]={}; TableDigest ingameCol, frontendCol; };
 struct Status { int available; std::string reason; };
 BYTE* g_base;
 DWORD g_imageSize;
@@ -35,7 +36,8 @@ std::vector<DWORD> g_roots;
 std::map<std::string,Status> g_status;
 volatile LONG g_commands=0, g_effects=0, g_monitor=0;
 volatile LONG g_prepared=0;
-struct PublishInitialization { ~PublishInitialization() {InterlockedExchange(&g_prepared,1);} };
+void ReleaseInitImage();
+struct PublishInitialization { ~PublishInitialization() {ReleaseInitImage();InterlockedExchange(&g_prepared,1);} };
 
 bool Read(const void* p, void* out, size_t bytes) {
     uintptr_t address=(uintptr_t)p, end=address+bytes;
@@ -176,7 +178,20 @@ bool FindTable(const char* name,ULONGLONG preferred,DWORD& table,unsigned minimu
     if(tables.size()!=1) {g_reason=tables.empty()?"TABLE_MISSING":"TABLE_AMBIGUOUS";return false;}
     table=*tables.begin();return true;
 }
+bool CaptureTableDigest(DWORD table,ULONGLONG preferred,TableDigest& out) {
+    out={};
+    const BYTE* expected=table>=8?FileAt(table-8,8):nullptr;
+    if(!expected)return false;
+    ULONGLONG disk=0;memcpy(&disk,expected,8);
+    if(disk<preferred || disk-preferred>MAXDWORD)return false;
+    DWORD colRva=(DWORD)(disk-preferred);
+    const BYTE* col=FileAt(colRva,24);
+    if(!col)return false;
+    out.table=table;out.colRva=colRva;memcpy(out.col,col,24);out.valid=true;
+    return true;
+}
 bool Bind(ULONGLONG preferred) {
+    g_binding={};
     if(!FindTable("CInGameIdler",preferred,g_binding.ingame) || !FindTable("CFrontEndIdler",preferred,g_binding.frontend)) return false;
     std::map<DWORD,unsigned> functions;
     for(unsigned slot=0;slot<256;++slot) {
@@ -192,6 +207,9 @@ bool Bind(ULONGLONG preferred) {
     if(functions.size()!=1) {g_reason=functions.empty()?"GETTER_MISSING":"GETTER_AMBIGUOUS";return false;}
     g_binding.getter=functions.begin()->first;g_binding.slot=functions.begin()->second;
     memcpy(g_binding.code,FileAt(g_binding.getter,8),8);
+    if(!CaptureTableDigest(g_binding.ingame,preferred,g_binding.ingameCol) || !CaptureTableDigest(g_binding.frontend,preferred,g_binding.frontendCol)) {
+        g_reason="TABLE_COL_MISSING";return false;
+    }
     return true;
 }
 bool ScanRoots() {
@@ -213,7 +231,15 @@ bool ScanRoots() {
     if(objects.size()!=1) {g_reason=objects.empty()?"OBJECT_MISSING":"OBJECT_AMBIGUOUS";return false;}
     g_roots=objects.begin()->second;return true;
 }
+bool VerifyTableDigest(const TableDigest& digest) {
+    if(!digest.valid)return false;
+    uintptr_t loaded=0;BYTE actual[24];
+    return Ptr(g_base+digest.table-8,loaded) && loaded==(uintptr_t)(g_base+digest.colRva) &&
+           Read((void*)loaded,actual,24) && !memcmp(digest.col,actual,24);
+}
 bool LoadedTable(DWORD table) {
+    if(g_binding.ingameCol.valid && g_binding.ingameCol.table==table)return VerifyTableDigest(g_binding.ingameCol);
+    if(g_binding.frontendCol.valid && g_binding.frontendCol.table==table)return VerifyTableDigest(g_binding.frontendCol);
     const BYTE* expected=table>=8?FileAt(table-8,8):nullptr;
     if(!expected)return false;
     ULONGLONG disk;memcpy(&disk,expected,8);uintptr_t loaded=0;
@@ -223,6 +249,11 @@ bool LoadedTable(DWORD table) {
 }
 #include "script_bindings.inc"
 #include "native_symbols.inc"
+void ReleaseInitImage() {
+    std::vector<BYTE>().swap(g_file);
+    g_rtti.clear();
+    g_rttiBuilt=false;
+}
 bool Capture(NativeCameraSnapshot& out,bool full,bool validateValues=true) {
     if(!g_bound) {strcpy_s(out.status,g_reason.c_str());return false;}
     if(full || g_roots.empty()) if(!ScanRoots()) {strcpy_s(out.status,g_reason.c_str());return false;}
@@ -252,10 +283,20 @@ void Append(const std::string& line) {
     SYSTEMTIME time;GetLocalTime(&time);char prefix[64];sprintf_s(prefix,"[%02u:%02u:%02u.%03u] ",time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
     std::string text=prefix+line+"\r\n";DWORD used=0;WriteFile(file,text.data(),(DWORD)text.size(),&used,nullptr);CloseHandle(file);
 }
+int ReadCameraInternal(NativeCameraSnapshot* out,bool full) {
+    if(!out || out->size!=sizeof(*out) || out->version!=1)return 0;
+    NativeCameraSnapshot value={sizeof(value),1};bool ok=false;
+    if(!InterlockedCompareExchange(&g_prepared,0,0)) {strcpy_s(value.status,"INITIALIZING");*out=value;return 0;}
+    AcquireSRWLockExclusive(&g_cameraLock);
+    try {ok=Capture(value,full);}catch(...) {strcpy_s(value.status,"SNAPSHOT_EXCEPTION");}
+    ReleaseSRWLockExclusive(&g_cameraLock);
+    *out=value;return ok?1:0;
+}
 DWORD WINAPI Monitor(void*) {
     std::string lastRead,lastWrite;
+    unsigned tick=0;
     for(;;) {
-        NativeCameraSnapshot s={sizeof(s),1};int ok=Hoi4Plugin_ReadCameraV1(&s);
+        NativeCameraSnapshot s={sizeof(s),1};int ok=ReadCameraInternal(&s,(tick%30)==0);++tick;
         if(lastRead!=s.status) {char why[256];sprintf_s(why,"%s height=%.6g limits=[%d,%d]",s.status,s.height,s.minimum,s.maximum);NativeAdapter_Report("camera.read",ok,why);lastRead=s.status;}
         bool recoverable=!strcmp(s.status,"INVALID_VALUES") && NativeAdapter_CameraObject()!=nullptr;
         bool writing=(ok || recoverable) && NativeAdapter_CameraWriteAllowed() && g_commands==3 && g_effects==4;
@@ -333,13 +374,7 @@ void NativeAdapter_Report(const char* name,int available,const char* reason) {
 }
 void NativeAdapter_CameraRegistered(int commands,int effects) {InterlockedExchange(&g_commands,commands);InterlockedExchange(&g_effects,effects);}
 int Hoi4Plugin_ReadCameraV1(NativeCameraSnapshot* out) {
-    if(!out || out->size!=sizeof(*out) || out->version!=1)return 0;
-    NativeCameraSnapshot value={sizeof(value),1};bool ok=false;
-    if(!InterlockedCompareExchange(&g_prepared,0,0)) {strcpy_s(value.status,"INITIALIZING");*out=value;return 0;}
-    AcquireSRWLockExclusive(&g_cameraLock);
-    try {ok=Capture(value,true);}catch(...) {strcpy_s(value.status,"SNAPSHOT_EXCEPTION");}
-    ReleaseSRWLockExclusive(&g_cameraLock);
-    *out=value;return ok?1:0;
+    return ReadCameraInternal(out,true);
 }
 void* NativeAdapter_CameraObject(void) {
     if(!InterlockedCompareExchange(&g_prepared,0,0))return nullptr;
