@@ -1,0 +1,85 @@
+name: Build & Verify Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Release x64 (0 warnings)
+        shell: pwsh
+        run: |
+          $out = & msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $warns = $out | Select-String -Pattern ': warning '
+          if ($warns) {
+            Write-Error "Build emitted compiler warnings"
+            exit 1
+          }
+
+      - name: Verify static /MT, D3DCOMPILER_47 exports, and console self-tests
+        shell: pwsh
+        run: |
+          .\build\Release\hoi4_debug_console.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\Release\hoi4_debug_console.exe --completion-self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\Release\hoi4_debug_console.exe --status-color-self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import pathlib, struct
+          bad_prefixes = ("vcruntime140", "msvcp140", "ucrtbase", "api-ms-win-crt-")
+          def pe_imports(p):
+              d = p.read_bytes()
+              pe = struct.unpack_from("<I", d, 0x3C)[0]
+              nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+              imp = struct.unpack_from("<I", d, pe + 24 + 120)[0]
+              secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + max(vs, rs)), None)
+              out, pos = [], r2o(imp)
+              while pos is not None:
+                  nr = struct.unpack_from("<I", d, pos + 12)[0]
+                  if not nr: break
+                  no = r2o(nr)
+                  out.append(d[no:d.index(b"\x00", no)].decode("ascii"))
+                  pos += 20
+              return out
+          def pe_exports(p):
+              d = p.read_bytes()
+              pe = struct.unpack_from("<I", d, 0x3C)[0]
+              nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+              exp = struct.unpack_from("<I", d, pe + 24 + 112)[0]
+              secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + max(vs, rs)), None)
+              ep = r2o(exp)
+              _, _, nnames, _, nrva, _ = struct.unpack_from("<IIIIII", d, ep + 16)
+              names = set()
+              for i in range(nnames):
+                  no = r2o(struct.unpack_from("<I", d, r2o(nrva) + i * 4)[0])
+                  names.add(d[no:d.index(b"\x00", no)].decode("ascii"))
+              return names
+          for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe"):
+              imps = pe_imports(pathlib.Path("build/Release") / name)
+              bad = [x for x in imps if x.lower().startswith(bad_prefixes)]
+              assert not bad, f"External CRT in {name}: {bad}"
+          ours = pe_exports(pathlib.Path("build/Release/D3DCOMPILER_47.dll"))
+          ref = pe_exports(pathlib.Path(r"C:\Windows\System32\D3DCOMPILER_47.dll"))
+          assert ours == ref, f"Export mismatch missing={ref-ours} extra={ours-ref}"
+          print(f"CI checks PASSED: static /MT verified, D3DCOMPILER_47 exports={len(ours)}/{len(ref)}")
+          '@ | python -
