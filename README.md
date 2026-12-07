@@ -1,0 +1,71 @@
+# hoi4-plugin
+
+**English** | [简体中文](README_CN.md)
+
+Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providing 64-bit script variables and persistent arrays, custom Effect/Trigger registration, camera height and game date controls, achievement compatibility, and an out-of-process debug console.
+
+## Features
+
+- **64-Bit Script Numerics (`variable64` & `Array64`)**: 64-bit scalar variable effects and journaled persistent arrays (`10` effects + `1` trigger) avoiding 32-bit overflow in script calculations.
+- **Custom Effect & Trigger Registration API**: C macros and registration interfaces for adding custom HOI4 script effects, boolean/value/variable triggers, and tooltips.
+- **Camera Height & Game Date Controls**: Script effects and console commands for smooth camera height / limit adjustment and in-game calendar manipulation.
+- **External Debug Console (`hoi4_debug_console.exe`)**: Independent console client supporting live log streaming, command execution, and read-only Tab completion (disabled in multiplayer).
+- **Achievement Compatibility**: Preserves vanilla achievement condition checks while providing status/UI diagnostic commands.
+- **Fail-Closed Version Profiles (`bindings/`)**: Version-locked binding profiles keyed by `hoi4.exe` SHA-256; unrecognized or unapproved game builds safely disable affected modules rather than running with mismatched profiles.
+
+## Directory Layout
+
+| Path | Description |
+|---|---|
+| `src/carrier/` | Loader DLL (`tbb.dll`) that forwards standard `tbb_real.dll` exports and loads the plugin |
+| `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
+| `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
+| `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
+| `dist/` | Ready-to-deploy `Release\|x64` binaries (`tbb.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` |
+| `docs/` | User, modder, and C API interface documentation |
+| `hoi4-plugin.sln` | Visual Studio 2022 (`v143`, x64) solution file |
+| `LICENSE` | GNU General Public License v3.0 |
+
+## Supported Game Versions
+
+| HOI4 Version | `hoi4.exe` SHA-256 | Profile Status |
+|---|---|---|
+| **1.19.3** | `7dc947be34970da1e1c787bcddbe7f62b610ff258aebf8f06aa8b348f3a031d5` | Enabled & verified (`approve.*=1`) |
+| **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | Pre-verified candidate (`approve.*=0`; enable after your own runtime check) |
+
+> Game updates require matching SHA-256 profiles under `<HOI4_ROOT>\hoi4-plugin\bindings\` (or `<HOI4_ROOT>\hoi4plugins\bindings\`).
+
+## Installation (Pre-Built `dist/`)
+
+1. Exit Hearts of Iron IV completely (never overwrite DLLs while the game is running).
+2. Back up the original `<HOI4_ROOT>\tbb.dll` as **`<HOI4_ROOT>\tbb_real.dll`** if not already backed up. Do **not** modify `tbb_real.dll`.
+3. Copy `dist\tbb.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\`.
+4. Copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
+5. Launch the game normally. Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log`.
+
+## Building from Source
+
+Requirements: Visual Studio 2022 (`v143` toolset), Windows 10/11 SDK (`10.0.26100.0` or compatible), x64.
+
+```bat
+msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64
+```
+
+Compiled binaries are emitted to `build\Release\` (`tbb.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`).
+
+## Interface Documentation
+
+- [Script Effects & Triggers](docs/script-effects-and-triggers.md) — `variable64`, `Array64`, camera effects, game date effects, and custom triggers for HOI4 mod scripts
+- [Console & Commands](docs/console-and-commands.md) — External debug console CLI usage and all in-game console commands
+- [Native Extension API](docs/native-extension-api.md) — C/C++ registration interfaces for adding new commands, effects, triggers, and version profiles
+
+## Scope & Safety Boundaries
+
+- **Singleplayer focus**: External console commands are disabled in multiplayer sessions.
+- **Vanilla achievement rules preserved**: Achievement compatibility does not unlock or grant achievements automatically; vanilla achievement conditions still apply.
+- **No hot-unloading**: Once initialized, plugin services live for the lifetime of the game process.
+
+## License & Third-Party Notices
+
+- This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
+- Bundles **MinHook** (`src/plugin/SDK_RVA/minihook/`), licensed under the BSD 2-Clause License (see `src/plugin/SDK_RVA/minihook/LICENSE.txt`).

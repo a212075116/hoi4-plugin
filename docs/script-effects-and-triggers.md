@@ -1,0 +1,137 @@
+# Script Effects & Triggers Reference
+
+This guide documents all custom Hearts of Iron IV script **Effects** and **Triggers** exposed by `hoi4-plugin` for mod authors.
+
+---
+
+## 1. 64-Bit Scalar Variables (`variable64`)
+
+All scalar 64-bit effects use the standard HOI4 `var = <name> value = <expr>` block syntax (same syntax as vanilla `set_variable`) and operate in full 64-bit fixed-point precision across country, state, character, and `global` scopes.
+
+| Effect | Description |
+|---|---|
+| `set_variable64` | Assigns a 64-bit value to a variable |
+| `add_to_variable64` | Adds a 64-bit value to a variable |
+| `modulo_variable64` | Sets a variable to the remainder of dividing by `value` |
+| `round_variable64` | Rounds a 64-bit variable to the nearest integer |
+| `clamp_variable64` | Raises a 64-bit variable to `value` if it is below `value` |
+| `clamp_variable64_max` | Lowers a 64-bit variable to `value` if it is above `value` |
+| `log_variable64` | Logs the full-precision 64-bit value of a variable |
+
+### Example
+
+```pdx
+set_variable64 = { var = my_gdp value = 12345678901.125 }
+add_to_variable64 = { var = my_gdp value = 500000000 }
+clamp_variable64 = { var = my_gdp value = 0 }
+log_variable64 = { var = my_gdp value = 0 }
+```
+
+### Trigger Comparison
+
+Use `plugin_check_variable64` to compare 64-bit variables in triggers:
+
+```pdx
+if = {
+    limit = {
+        plugin_check_variable64 = { var = my_gdp value = 1000000000 compare = greater_than_or_equals }
+    }
+    # ...
+}
+```
+
+---
+
+## 2. Persistent 64-Bit Arrays (`Array64`)
+
+`Array64` provides **10 explicit effects** and **1 trigger** with journaled persistence. `Array64` arrays are isolated from vanilla arrays and scalar variables of the same name.
+
+### Naming & Limits
+- **Name**: `1..20` ASCII characters; must start with lowercase `a-z`, followed only by `a-z`, `0-9`, or `_`.
+- **Element addressing**: 0-based index via `<name>^<index>` (e.g., `example^0`).
+- **Length query**: `<name>^num` (used inside `check_array64`).
+- **Maximum length**: `4096` elements per array.
+
+### Effects & Trigger
+
+| Name | Kind | Description |
+|---|---|---|
+| `create_array64` | Effect | Creates a new `Array64` with non-negative integer length `value` (elements initialized to `0`); fails if the array already exists |
+| `append_array64` | Effect | Appends `value` to the end of the array |
+| `insert_array64` | Effect | Inserts `value` at `<name>^<index>` |
+| `erase_array64` | Effect | Erases the element at `<name>^<index>` |
+| `clear_array64` | Effect | Deletes the entire `Array64` (may be recreated afterward) |
+| `resize_array64` | Effect | Resizes the array to non-negative integer length `value` (new elements initialized to `0`) |
+| `set_array_element64` | Effect | Writes element `<name>^<index>` in 64-bit precision mode |
+| `set_array_element_native` | Effect | Writes element `<name>^<index>` in native precision mode |
+| `recover_array64` | Effect | Explicitly recovers an `Array64` from its paired journal sidecar if needed |
+| `log_array64` | Effect | Logs element `<name>^<index>` (or array diagnostics) |
+| `check_array64` | Trigger | Compares `<name>^<index>` or `<name>^num` against `value`; returns `false` on missing/invalid arrays |
+
+### Example
+
+```pdx
+create_array64 = { var = ledger value = 0 }
+append_array64 = { var = ledger value = 12345678901.125 }
+set_array_element_native = { var = ledger^0 value = 2.5 }
+set_array_element64 = { var = ledger^0 value = 12345678901.125 }
+if = {
+    limit = { check_array64 = { var = ledger^num value = 1 } }
+    log_array64 = { var = ledger^0 value = 0 }
+}
+```
+
+### Status Reporting & Save Backup Rules
+- **Status slot**: When the target scope resolves, each `Array64` effect writes its status code to `__v64sys_status` (or `global.__v64sys_status` for global scope). `0` indicates success; any non-zero value indicates failure.
+- **Journal sidecar**: Persistence sidecars are stored at `<HOI4_ROOT>\reports\array64_journal\<container_id>\<name>.a64j`. When backing up a save that uses `Array64`, back up the save file and the `reports\array64_journal\` directory together while paused.
+
+---
+
+## 3. Camera Height Effects
+
+All camera effects work in any scope (`Effect_ScopeAny`) and apply safety clamping (lower limit >= `35`, upper limit <= initial game camera ceiling, minimum span >= `50`).
+
+| Effect | Parameter | Description |
+|---|---|---|
+| `set_camera_height` | `float` | Sets the target map camera height |
+| `add_camera_height` | `float` | Adds a positive or negative delta to the current camera height |
+| `set_camera_height_lowerlimit` | `int` | Smoothly updates the minimum zoom-in camera height limit |
+| `set_camera_height_upperlimit` | `int` | Smoothly updates the maximum zoom-out camera height limit |
+
+```pdx
+set_camera_height = 600
+add_camera_height = -150
+set_camera_height_lowerlimit = 50
+set_camera_height_upperlimit = 2400
+```
+
+---
+
+## 4. Game Date Effects
+
+All date effects work in any scope and automatically refresh the in-game date display.
+
+| Effect | Parameter | Description |
+|---|---|---|
+| `set_game_date` | `YYYY.M.D` or `YYYY.M.D.H` | Sets the absolute in-game calendar date |
+| `add_time_for_years` | `int` | Advances or rewinds the date by N years |
+| `add_time_for_months` | `int` | Advances or rewinds the date by N months |
+| `add_time_for_days` | `int` | Advances or rewinds the date by N days |
+| `add_time_for_hours` | `int` | Advances or rewinds the date by N hours |
+
+```pdx
+set_game_date = 1939.9.1.12
+add_time_for_days = 7
+```
+
+---
+
+## 5. Additional Built-In Triggers
+
+| Trigger | Kind | Description |
+|---|---|---|
+| `plugin_trigger_true` | Boolean | Always evaluates to `true` (respects `= no` inversion) |
+| `plugin_trigger_false` | Boolean | Always evaluates to `false` (respects `= no` inversion) |
+| `plugin_trigger_scope` | Boolean | Returns `true` when evaluated inside a valid scope |
+| `plugin_value_half` | Value | Fixed-point value comparison trigger returning `0.5` |
+| `plugin_check_variable64` | Variable | Scoped 64-bit variable comparison trigger |

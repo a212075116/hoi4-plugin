@@ -1,0 +1,8 @@
+schema=1
+image_sha256=b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432
+read_contract=leaf_rtti_v1
+camera_pointer=0x760
+height=0x69c
+minimum=0x6d0
+maximum=0x6d4
+runtime_read=0

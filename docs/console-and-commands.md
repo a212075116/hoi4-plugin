@@ -1,0 +1,86 @@
+# External Debug Console & In-Game Commands Reference
+
+## 1. External Debug Console (`hoi4_debug_console.exe`)
+
+`hoi4_debug_console.exe` runs as a separate Windows console process connected to the running game via named pipes, offering live log tailing, command history, and read-only Tab completion.
+
+> **Multiplayer Boundary**: External console command execution is automatically disabled in multiplayer games.
+
+### Launching
+- From inside the game console: run `debugconsole`
+- Or launch `hoi4_debug_console.exe` directly from `<HOI4_ROOT>\`
+
+### Command-Line Options
+
+| Flag | Description |
+|---|---|
+| `--pid <GAME_PID>` | Attach to a specific `hoi4.exe` process (required if multiple instances exist) |
+| `--command "<cmd>"` | Execute a single game command non-interactively and print the result |
+| `--interactive-command "<cmd>"` | Execute a single command on the interactive lane |
+| `--complete <PREFIX>` | Query read-only Tab completion candidates matching `<PREFIX>` |
+| `--logs-ms <1..60000>` | Stream plugin logs for the specified duration (milliseconds) and exit |
+| `--log-dir <DIR>` | Override the log directory scanned by the console client |
+| `--read-only` | Connect in read-only mode (disables command submission) |
+| `--session-stdio` | Line-oriented interactive stdio session mode |
+| `--self-test` | Run offline client protocol/logic self-tests |
+| `--completion-self-test` | Run offline completion & profile-binding self-tests |
+| `--status-color-self-test` | Run console status color formatting self-tests |
+
+### Interactive Slash Commands
+
+| Command | Action |
+|---|---|
+| `/help` | Show interactive console help |
+| `/filter <text>` | Filter displayed log lines by substring |
+| `/clear` | Clear the console viewport |
+| `/reconnect` | Reconnect pipes to the game process |
+| `/quit` | Exit the external console cleanly (does not close the game) |
+
+---
+
+## 2. In-Game Console Commands
+
+All commands below are registered into the standard HOI4 console (and accessible through `hoi4_debug_console.exe` in singleplayer).
+
+### Camera Controls
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `setcamheight` | `sch` | `<height>` | Set target map camera height (float, clamped to active `[min, max]`) |
+| `setcameraheight_lowerlimit` | `schll` | `<value>` | Smoothly set camera lower height limit (`>= 35`) |
+| `setcameraheight_upperlimit` | `schul` | `<value>` | Smoothly set camera upper height limit (`<=` initial game ceiling) |
+| `plugin_camera_read` | — | *(none)* | Print current camera height and limits via validated bindings |
+
+### Game Date Controls
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `setgamedate` | `sgd` | `<y.m.d.h>` | Set absolute in-game date (e.g., `sgd 1939.9.1.12`) |
+| `addtimeforyears` | `atfy` | `<n>` | Add (or subtract) `n` years |
+| `addtimeformonths` | `atfm` | `<n>` | Add (or subtract) `n` months |
+| `addtimefordays` | `atfd` | `<n>` | Add (or subtract) `n` days |
+| `addtimeforhours` | `atfh` | `<n>` | Add (or subtract) `n` hours |
+
+### Save Loading
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `loadgame` | — | `<savefile>` | Load a save file by name (`.hoi4` suffix optional) |
+
+### Console, Bindings & Achievement Diagnostics
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `debugconsole` | — | *(none)* | Launch the external `hoi4_debug_console.exe` window |
+| `plugin_script_bindings` | — | *(none)* | Report validation status of the script registration subsystem |
+| `achievementcompat` | `achcompat` | *(none)* | Print achievement compatibility status and completion counters |
+| `achievementstatus` | `achstatus` | *(none)* | Read current achievement eligibility state (read-only) |
+| `achievementsource` | `achsource` | *(none)* | Read achievement definition source status |
+| `achievementui` | `achui` | *(none)* | Read achievement frontend UI status |
+
+### Crash Reporter Diagnostics
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `crashme` | `crm` | *(none)* | Deliberately trigger a worker-thread fault to test crash handling |
+| `crashme_main` | `crmm` | *(none)* | Deliberately trigger a calling-thread fault to test crash handling |

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{A1B2C3D4-0002-4E5F-9A8B-000000000002}</ProjectGuid>
+    <RootNamespace>plugin</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)build\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(ProjectName)\$(Configuration)\</IntDir>
+    <TargetName>hoi4_mod_plugin</TargetName>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)SDK_RVA\camera;$(ProjectDir)SDK_RVA\console;$(ProjectDir)SDK_RVA\effect;$(ProjectDir)SDK_RVA\trigger;$(ProjectDir)SDK_RVA\gamedate;$(ProjectDir)SDK_RVA\crash_test;$(ProjectDir)SDK_RVA\hook;$(ProjectDir)SDK_RVA\minihook\include;$(ProjectDir)SDK_RVA\minihook\src;..\carrier;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalDependencies>kernel32.lib;user32.lib;shell32.lib;advapi32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)SDK_RVA\camera;$(ProjectDir)SDK_RVA\console;$(ProjectDir)SDK_RVA\effect;$(ProjectDir)SDK_RVA\trigger;$(ProjectDir)SDK_RVA\gamedate;$(ProjectDir)SDK_RVA\crash_test;$(ProjectDir)SDK_RVA\hook;$(ProjectDir)SDK_RVA\minihook\include;$(ProjectDir)SDK_RVA\minihook\src;..\carrier;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>kernel32.lib;user32.lib;shell32.lib;advapi32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="plugin_main.c" />
+    <ClCompile Include="adapter\native_adapter.cpp" />
+    <ClCompile Include="adapter\script_command.c" />
+    <ClCompile Include="SDK_RVA\common\log.c" />
+    <ClCompile Include="SDK_RVA\common\native_memory.c" />
+    <ClCompile Include="SDK_RVA\console\debug_console.c" />
+    <ClCompile Include="SDK_RVA\console\console_cmd.c" />
+    <ClCompile Include="SDK_RVA\camera\camera_height.c" />
+    <ClCompile Include="SDK_RVA\effect\effect_reg.c" />
+    <ClCompile Include="SDK_RVA\trigger\trigger_reg.c" />
+    <ClCompile Include="SDK_RVA\trigger\trigger_demo.c" />
+    <ClCompile Include="SDK_RVA\effect\effect_camera.c" />
+    <ClCompile Include="SDK_RVA\hook\file_redirect.c" />
+    <ClCompile Include="SDK_RVA\hook\process_block.c" />
+    <ClCompile Include="SDK_RVA\gamedate\gamedate.c" />
+    <ClCompile Include="SDK_RVA\effect\effect_gamedate.c" />
+    <ClCompile Include="SDK_RVA\achievement\achievement_probe.c" />
+    <ClCompile Include="SDK_RVA\achievement\achievement_compat.c" />
+    <ClCompile Include="SDK_RVA\achievement\achievement_ui.c" />
+    <ClCompile Include="SDK_RVA\hook\inline_hook.c" />
+    <ClCompile Include="SDK_RVA\gamedate\gamedate_ui.c" />
+    <ClCompile Include="SDK_RVA\crash_test\crash_test.c" />
+    <ClCompile Include="SDK_RVA\variable64\variable64.c" />
+    <ClCompile Include="SDK_RVA\variable64\array64_api.c" />
+    <ClCompile Include="SDK_RVA\minihook\src\hook.c" />
+    <ClCompile Include="SDK_RVA\minihook\src\buffer.c" />
+    <ClCompile Include="SDK_RVA\minihook\src\trampoline.c" />
+    <ClCompile Include="SDK_RVA\minihook\src\hde\hde64.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="SDK_RVA\achievement\achievement_compat.h" />
+    <ClInclude Include="SDK_RVA\achievement\achievement_probe.h" />
+    <ClInclude Include="SDK_RVA\achievement\achievement_ui.h" />
+    <ClInclude Include="SDK_RVA\effect\effect_camera.h" />
+    <ClInclude Include="SDK_RVA\trigger\trigger_demo.h" />
+    <ClInclude Include="SDK_RVA\variable64\array64_api.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64.h" />
+    <ClInclude Include="SDK_RVA\variable64\array64_wire.h" />
+    <ClInclude Include="SDK_RVA\variable64\array64_owner_key.h" />
+    <ClInclude Include="SDK_RVA\common\log.h" />
+    <ClInclude Include="plugin_registration.h" />
+    <ClInclude Include="SDK_RVA\common\plugin_log.h" />
+    <ClInclude Include="SDK_RVA\common\native_memory.h" />
+    <ClInclude Include="SDK_RVA\common\native_name_view.h" />
+    <ClInclude Include="SDK_RVA\common\native_string.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64_decimal.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64_text_format.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64_name.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64_name_field.h" />
+    <ClInclude Include="SDK_RVA\variable64\variable64_math.h" />
+    <ClInclude Include="SDK_RVA\console\console_cmd.h" />
+    <ClInclude Include="SDK_RVA\console\debug_console.h" />
+    <ClInclude Include="SDK_RVA\camera\camera_height.h" />
+    <ClInclude Include="SDK_RVA\effect\effect_reg.h" />
+    <ClInclude Include="SDK_RVA\trigger\trigger_reg.h" />
+    <ClInclude Include="SDK_RVA\hook\file_redirect.h" />
+    <ClInclude Include="SDK_RVA\hook\process_block.h" />
+    <ClInclude Include="SDK_RVA\gamedate\gamedate.h" />
+    <ClInclude Include="SDK_RVA\crash_test\crash_test.h" />
+    <ClInclude Include="SDK_RVA\effect\effect_gamedate.h" />
+    <ClInclude Include="SDK_RVA\hook\inline_hook.h" />
+    <ClInclude Include="SDK_RVA\hook\inline_hook_batch.h" />
+    <ClInclude Include="SDK_RVA\minihook\include\MinHook.h" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="SDK_RVA\variable64\variable64_language.inc" />
+    <None Include="SDK_RVA\variable64\variable64_debt.inc" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
