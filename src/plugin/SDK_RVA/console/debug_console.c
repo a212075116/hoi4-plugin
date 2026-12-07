@@ -152,9 +152,23 @@ static void Execute(Pending* p) {
     ReleaseString(&result.message);
 }
 
+extern void PluginHost_RecordFrameSample(unsigned long long elapsedUs);
+
 static long long __fastcall Frame(long long object, char mode) {
-    long long r = g_frame(object, mode);
+    static LARGE_INTEGER s_freq;
+    LARGE_INTEGER t0, t1;
+    long long r;
     int i, count;
+    QueryPerformanceCounter(&t0);
+    r = g_frame(object, mode);
+    QueryPerformanceCounter(&t1);
+    if (s_freq.QuadPart <= 0) QueryPerformanceFrequency(&s_freq);
+    if (s_freq.QuadPart > 0 && t1.QuadPart >= t0.QuadPart) {
+        LONGLONG dt = t1.QuadPart - t0.QuadPart;
+        unsigned long long us = (unsigned long long)(dt / s_freq.QuadPart) * 1000000ULL
+            + (unsigned long long)((dt % s_freq.QuadPart) * 1000000LL / s_freq.QuadPart);
+        PluginHost_RecordFrameSample(us);
+    }
     if (GetCurrentThreadId() != g_thread || g_failed || g_dispatching) return r;
     g_dispatching = 1;
     for (count = 0; count < 2; ++count) {

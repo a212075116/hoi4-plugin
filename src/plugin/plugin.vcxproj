@@ -34,6 +34,9 @@
   </PropertyGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
 
   <PropertyGroup>
     <OutDir>$(SolutionDir)build\$(Configuration)\</OutDir>
@@ -78,6 +81,12 @@
     <ClCompile Include="adapter\native_adapter.cpp" />
     <ClCompile Include="adapter\script_command.c" />
     <ClCompile Include="platform\plugin_host.c" />
+    <ClCompile Include="platform\world_read.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <MASM Include="platform\plugin_trampolines.asm" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="SDK_RVA\common\log.c" />
     <ClCompile Include="SDK_RVA\common\native_memory.c" />
     <ClCompile Include="SDK_RVA\console\debug_console.c" />
@@ -111,6 +120,7 @@
     <ClInclude Include="..\version.h" />
     <ClInclude Include="..\..\include\hoi4_plugin_sdk.h" />
     <ClInclude Include="platform\plugin_host.h" />
+    <ClInclude Include="platform\world_read.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_compat.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_probe.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_ui.h" />
@@ -160,4 +170,7 @@
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+  </ImportGroup>
 </Project>

@@ -6,7 +6,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 
 ## Features
 
-- **Sub-Plugin Platform & Single-Header C SDK (`include/hoi4_plugin_sdk.h`)**: Loads external Windows x64 sub-plugins from `plugins\*.dll` over a stable versioned C ABI (`Hoi4HostApiV1`) with fault isolation, collision checks, `plugins.ini` toggling, and versioned service queries (`hoi4.camera.v1`, `hoi4.date.v1`).
+- **Sub-Plugin Platform & Single-Header C SDK (`include/hoi4_plugin_sdk.h`)**: Hosts up to 256 external Windows x64 sub-plugins and 4096 custom commands / effects / triggers over a stable C ABI (`Hoi4HostApiV1`), supporting both scalar and `{ var = ... value = ... }` block syntax, fault isolation, `plugins.ini` toggling, live frame/hotspot profiling (`prof`), and 5 versioned service interfaces (`hoi4.camera.v1`, `hoi4.date.v1`, `hoi4.var64.v1`, `hoi4.world_read.v1`, `hoi4.profiler.v1`).
 - **64-Bit Script Numerics (`variable64` & `Array64`)**: 64-bit scalar variable effects and journaled persistent arrays (`10` effects + `1` trigger) avoiding 32-bit overflow in script calculations.
 - **Custom Effect & Trigger Registration API**: C macros and registration interfaces for adding custom HOI4 script effects, boolean/value/variable triggers, and tooltips.
 - **Camera Height & Game Date Controls**: Script effects and console commands for smooth camera height / limit adjustment and in-game calendar manipulation.
@@ -22,7 +22,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 | `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
 | `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
 | `include/` | Public single-header C SDK (`hoi4_plugin_sdk.h`, ABI v1) for external sub-plugins |
-| `examples/sample_plugin/` | Self-contained example sub-plugin registering commands, effects, and triggers |
+| `examples/` | Self-contained example sub-plugins (`sample_plugin`, `math64_plugin`, `world_inspector_plugin`) |
 | `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
 | `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` (gitignored; included in release archives or built locally) |
 | `docs/` | User, modder, and C API interface documentation |

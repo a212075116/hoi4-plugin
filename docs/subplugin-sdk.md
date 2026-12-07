@@ -1,6 +1,8 @@
 # Sub-Plugin Platform SDK (ABI v1)
 
-`hoi4-plugin` acts as an extensible host platform for external Windows x64 sub-plugins. External plugins compile against a single self-contained C header ([`include/hoi4_plugin_sdk.h`](../include/hoi4_plugin_sdk.h)) with no dependency on internal host source files or game-version internals, allowing sub-plugins to remain binary-compatible across game updates once the host's `bindings/` profiles are updated.
+`hoi4-plugin` acts as an extensible host platform for external Windows x64 sub-plugins. External plugins compile against a single self-contained C header ([`include/hoi4_plugin_sdk.h`](../include/hoi4_plugin_sdk.h)) with no dependency on internal host source files or game binary layouts, allowing sub-plugins to remain binary-compatible across game updates once the host's `bindings/` profiles are updated.
+
+- **Platform capacity**: up to **256** sub-plugins, **4096** custom console commands, **4096** custom script Effects, and **4096** custom script Triggers (backed by static read-only code trampolines with zero runtime executable-memory generation).
 
 ---
 
@@ -23,101 +25,68 @@ sample_plugin.dll = 1
 my_plugin_id = 1
 ```
 
-### Inspecting Loaded Plugins
+### Inspecting Plugins & Profiling
 
-Use the in-game (or external debug console) command:
+Use the built-in in-game (or external debug console) commands:
 
-- `plugins` — lists API version, loaded/disabled/failed counts, and per-plugin registration totals
-- `plugins <id_or_filename>` — shows detailed status, version, multiplayer flag, and failure reason if rejected/faulted
+- `plugins` / `plugins <id_or_filename>` — lists platform API version, slot capacity, loaded/disabled/failed counts, and per-plugin registration totals
+- `prof` / `prof reset` — prints live game frame timing (`frames`, `avg`, `max`, `spikes >33ms / >100ms`) and Top-N sub-plugin/zone latency hotspots
 
 ---
 
-## 2. Writing a Sub-Plugin
+## 2. Official Example Sub-Plugins
 
-Include only `include/hoi4_plugin_sdk.h` and export `Hoi4SubPlugin_Init`:
+Three self-contained reference projects live under `examples/` (prebuilt DLLs are staged in `dist/examples/`):
 
-```c
-#include <stdio.h>
-#include <string.h>
-#include "hoi4_plugin_sdk.h"
+| Example Project | Demonstrated Capabilities |
+|---|---|
+| [`examples/sample_plugin/`](../examples/sample_plugin/sample_plugin.c) | Scalar Effect, Bool & Value Triggers, Console Command + alias, `hoi4.date.v1`, `on_game_ready` |
+| [`examples/math64_plugin/`](../examples/math64_plugin/math64_plugin.c) | Block-syntax Effects (`sqrt_variable64`, `pow_variable64`, `abs_variable64`, `sort_array64`, `sum_array64`), Block-syntax Triggers (`check_array64_sum`, `check_array64_max`), and `hoi4.var64.v1` |
+| [`examples/world_inspector_plugin/`](../examples/world_inspector_plugin/world_inspector_plugin.c) | Read-only game state command (`world_inspect [TAG]`), live game-state Triggers (`game_is_paused`, `country_military_factories`, `country_political_power`), `hoi4.world_read.v1`, and `hoi4.profiler.v1` |
 
-static Hoi4Status HOI4_CALL MyCmd(const Hoi4CommandCall* call, void* user_data)
-{
-    (void)user_data;
-    snprintf(call->reply_buf, call->reply_cap, "hello argc=%d", call->argc);
-    return HOI4_OK;
-}
-
-HOI4_SUBPLUGIN_EXPORT Hoi4Status HOI4_CALL Hoi4SubPlugin_Init(
-    const Hoi4HostApiV1* host,
-    Hoi4PluginHandle self,
-    Hoi4PluginManifest* out_manifest)
-{
-    Hoi4CommandDesc cmd;
-    if (host->struct_size < sizeof(Hoi4HostApiV1) || host->api_version < HOI4_PLUGIN_API_VERSION)
-        return HOI4_ERR_UNSUPPORTED_VERSION;
-
-    out_manifest->struct_size     = sizeof(Hoi4PluginManifest);
-    out_manifest->min_api_version = HOI4_PLUGIN_API_VERSION;
-    out_manifest->id              = "my_plugin";
-    out_manifest->name            = "My Plugin";
-    out_manifest->version         = "1.0.0";
-    out_manifest->flags           = HOI4_PLUGIN_FLAG_NONE;
-
-    memset(&cmd, 0, sizeof(cmd));
-    cmd.struct_size = sizeof(cmd);
-    cmd.name        = "my_cmd";
-    cmd.description = "Example command";
-    cmd.handler     = MyCmd;
-    return host->register_command(self, &cmd);
-}
-```
-
-A complete working reference is provided in [`examples/sample_plugin/sample_plugin.c`](../examples/sample_plugin/sample_plugin.c). Build it independently with:
+Build any example independently with MSBuild:
 
 ```bat
-msbuild examples\sample_plugin\sample_plugin.vcxproj /p:Configuration=Release /p:Platform=x64
+msbuild examples\math64_plugin\math64_plugin.vcxproj /p:Configuration=Release /p:Platform=x64
 ```
 
 ---
 
-## 3. Registration Phases & Lifecycle
+## 3. Registration Phases & Script Primitives
 
-Every sub-plugin may register **Commands**, **Effects**, and **Triggers** in either of two ways:
+Sub-plugins export `Hoi4SubPlugin_Init(host, self, out_manifest)` and may register **Commands**, **Effects**, and **Triggers** either queued inside `Hoi4SubPlugin_Init` (with atomic rollback if initialization fails) or dynamically inside `on_effects_ready`, `on_triggers_ready`, and `on_console_ready`. Registration closes once `on_game_ready` fires (`HOI4_ERR_WRONG_PHASE`).
 
-1. **Queued during `Hoi4SubPlugin_Init`**: The host validates names/collisions immediately, queues the entries, and commits them automatically when each game subsystem becomes ready. If initialization returns an error, fails manifest validation, or faults, all queued entries from that plugin are rolled back atomically.
-2. **Dynamic inside lifecycle callbacks**: Supply optional callbacks on `Hoi4PluginManifest`:
-   - `on_effects_ready(self, user_data)` — immediate `register_effect` calls allowed
-   - `on_triggers_ready(self, user_data)` — immediate `register_trigger` calls allowed
-   - `on_console_ready(self, user_data)` — immediate `register_command` calls allowed
-   - `on_game_ready(self, user_data)` — fired once the game state and UI are live; registration windows are closed (`HOI4_ERR_WRONG_PHASE`)
+### Supported Effect Kinds (`Hoi4EffectDesc.kind`)
+- `HOI4_EFFECT_SCALAR`: Single scalar or text value (`my_effect = 2.5` or `my_effect = text`), providing `param_float`, exact 64-bit `param_fixed` (`100000` scale), and optional `param_text`.
+- `HOI4_EFFECT_VAR_VALUE`: Block syntax (`my_effect = { var = name[^idx] value = expr }`), providing pre-resolved `var_name`, scope-resolved `var_container` (supporting `ROOT`/`PREV`/`FROM`/`global`), optional array index/count flags, and 64-bit `param_fixed`.
+
+### Supported Trigger Kinds (`Hoi4TriggerDesc.kind`)
+- `HOI4_TRIGGER_BOOL`: Boolean predicate (`my_trigger = yes / no`; host handles inversion).
+- `HOI4_TRIGGER_VALUE`: Numeric comparison (`my_trigger > 2.5`; return `int64_t` in `100000` fixed-point scale).
+- `HOI4_TRIGGER_VAR_VALUE`: Block comparison (`my_trigger = { var = name[^idx|^num] value = expr compare = ... }`; return left-hand `int64_t` in `eval_var`, host handles all 6 comparison operators and tooltips).
 
 ### Naming & Collision Rules
 - **Plugin ID**: `[a-z][a-z0-9_]{0,31}`, unique across loaded plugins.
-- **Effects / Triggers**: `[a-z_][a-z0-9_]{0,62}`; collisions with built-in game tokens, host built-ins, or other sub-plugins are rejected (`HOI4_ERR_DUPLICATE_NAME`).
-- **Commands / Aliases**: `[A-Za-z0-9_.-]{1,47}`, case-insensitively unique across built-in and sub-plugin commands.
-
-### Supported Script Primitives (ABI v1)
-- **Commands (`Hoi4CommandDesc`)**: Up to 8 string arguments (`call->argc`, `call->argv`), reply written into `call->reply_buf`.
-- **Effects (`Hoi4EffectDesc`)**: Receives pre-resolved `param_float`, exact 64-bit `param_fixed` (`100000` scale), optional `param_text`, and `raw_scope`. Set `HOI4_REG_FLAG_SCOPE_ANY` for any-scope effects.
-- **Triggers (`Hoi4TriggerDesc`)**:
-  - `HOI4_TRIGGER_BOOL`: Return non-zero for `true`; host handles `= yes` / `= no` inversion automatically.
-  - `HOI4_TRIGGER_VALUE`: Return fixed-point `int64_t` (`100000` scale); host handles numeric comparisons (`>`, `<`, `=`) and tooltips.
+- **Effects / Triggers**: `[a-z_][a-z0-9_]{0,62}`; collisions with game keywords, host built-ins, or other sub-plugins are rejected (`HOI4_ERR_DUPLICATE_NAME`).
+- **Commands / Aliases**: `[A-Za-z0-9_.-]{1,47}`, case-insensitively unique.
 
 ---
 
-## 4. Service Interfaces (`query_interface`)
+## 4. Versioned Host Service Interfaces (`query_interface`)
 
-Optional versioned host services are obtained via `host->query_interface(name, version)`:
+Obtain optional host services via `host->query_interface(name, 1u)`:
 
-| Interface Name | Version | Struct | Capabilities |
-|---|---|---|---|
-| `hoi4.camera.v1` | `1` | `Hoi4CameraApiV1` | `read_camera(Hoi4CameraStateV1*)` |
-| `hoi4.date.v1` | `1` | `Hoi4DateApiV1` | `read_date`, `set_date_text`, `add_date` (writes blocked in multiplayer) |
+| Interface Name | Struct | Capabilities |
+|---|---|---|
+| `hoi4.camera.v1` | `Hoi4CameraApiV1` | `read_camera` — current map camera height and active limits |
+| `hoi4.date.v1` | `Hoi4DateApiV1` | `read_date`, `set_date_text`, `add_date` (writes blocked in multiplayer) |
+| `hoi4.var64.v1` | `Hoi4Var64ApiV1` | `read_scalar`, `write_scalar`, `read_array_len`, `read_array_elem`, `write_array_elem`, `create_array`, `append_array`, `resize_array`, `clear_array` (writes use journaled persistence and are blocked in multiplayer) |
+| `hoi4.world_read.v1` | `Hoi4WorldReadApiV1` | Strictly read-only `read_world_summary` (pause, date, player tag, map counts), `read_country` (PP, CP, stability, war support, army/navy/air XP, civilian/military factories, divisions, fleets, production lines), and `find_country_by_tag` |
+| `hoi4.profiler.v1` | `Hoi4ProfilerApiV1` | `read_frame_stats`, `read_top_entries`, `record_zone`, `reset` |
 
 ---
 
 ## 5. Fault Isolation & Multiplayer Safety
 
-- **Fault isolation**: Sub-plugin load, initialization, lifecycle callbacks, and runtime command/effect/trigger executions are isolated by structured exception handling. A crashing sub-plugin is marked `FAULTED`, logged, and disabled for all subsequent calls without terminating the host or game.
-- **Multiplayer fail-closed**: Commands and effects are blocked in multiplayer unless the registration sets `HOI4_REG_FLAG_ALLOW_MP` or the plugin manifest declares `HOI4_PLUGIN_FLAG_MP_SAFE`. Date writes through `hoi4.date.v1` are always blocked in multiplayer (`HOI4_ERR_MULTIPLAYER_BLOCKED`).
+- **Fault isolation**: Sub-plugin load, init, lifecycle callbacks, and runtime executions run under structured exception handling. A crashing sub-plugin is marked `FAULTED`, logged, and disabled for all subsequent calls without crashing the host or game.
+- **Multiplayer fail-closed**: Commands and effects are blocked in multiplayer unless the registration sets `HOI4_REG_FLAG_ALLOW_MP` or the manifest declares `HOI4_PLUGIN_FLAG_MP_SAFE`. All state-writing service calls (`hoi4.date.v1` writes and `hoi4.var64.v1` writes) return `HOI4_ERR_MULTIPLAYER_BLOCKED` in multiplayer.

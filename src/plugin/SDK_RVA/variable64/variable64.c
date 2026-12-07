@@ -715,10 +715,50 @@ static int Var64_IsStored64(void* self, void* ctx, const char* name)
     return Var64_ReadStoredIn(Var64_Container(self, ctx), name, NULL);
 }
 
+extern int as_native_put(void* c, const char* key, long long raw);
+
 int Var64_ReadStoredContainerRaw(void* container, const char* name, long long* out)
 {
     if (out == NULL) return 0;
     return Var64_ReadStoredIn(container, name, out);
+}
+
+int Var64_ReadContainerAnyRaw(void* container, const char* name, long long* out)
+{
+    if (container == NULL || name == NULL || name[0] == 0 || out == NULL) return 0;
+    if (Var64_ReadStoredIn(container, name, out)) return 1;
+    if (Var64_LookupInScope(container, name, out)) return 1;
+    return 0;
+}
+
+int Var64_WriteContainerRaw(void* container, const char* name, long long rawValue)
+{
+    long long vInt;
+    long long vFrac;
+    unsigned long long u;
+    int lo;
+    int hi;
+    char hiName[48];
+    char fracName[48];
+
+    if (container == NULL || name == NULL || name[0] == 0) return 0;
+    if (!NativeAdapter_GroupReady(NG_VAR64) || !NativeAdapter_GroupReady(NG_ARRAY64)) return 0;
+    if (!Var64_MakeHighPartName(name, hiName, sizeof(hiName))) return 0;
+    if (!Var64_MakeFracPartName(name, fracName, sizeof(fracName))) return 0;
+    if (rawValue > VAR64_TRUE_CLAMP) rawValue = VAR64_TRUE_CLAMP;
+    if (rawValue < -VAR64_TRUE_CLAMP) rawValue = -VAR64_TRUE_CLAMP;
+
+    vInt = rawValue / VAR64_FRAC_SCALE;
+    vFrac = rawValue % VAR64_FRAC_SCALE;
+    u = (unsigned long long)vInt;
+    lo = (int)(unsigned int)(u & 0xFFFFFFFFu);
+    hi = (int)(unsigned int)((u >> 32) & 0xFFFFFFFFu);
+
+    if (!as_native_put(container, name, (long long)lo * VAR64_SLOT_SCALE)) return 0;
+    if (!as_native_put(container, hiName, (long long)hi * VAR64_SLOT_SCALE)) return 0;
+    if (!as_native_put(container, fracName, (vFrac + VAR64_FRAC_BIAS) * VAR64_SLOT_SCALE)) return 0;
+    Var64_RememberSixtyFourBitNameSrc(name, 7);
+    return 1;
 }
 
 #include "variable64_debt.inc"

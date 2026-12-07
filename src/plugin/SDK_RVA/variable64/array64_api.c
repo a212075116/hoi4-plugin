@@ -165,48 +165,159 @@ static void a64_status(void* c,const char* operation,const char* name,int code)
     Plugin_Log("[array64] %s name=%s status=%d",operation,name?name:"?",code);
 }
 
+int Array64_DecodeBlockTarget(void* self, void* ctx, unsigned int offset, void** outContainer,
+                              char* outName, size_t outNameCap, int* outIndex, int* outHasIndex, int* outIsCount)
+{
+    unsigned char* d;
+    unsigned char* text;
+    unsigned long long len, cap;
+    int a = 0, b = 0;
+    void* extra[6] = {0};
+    TriggerScopeView view;
+    long long raw = 0;
+    void* selector;
+
+    if (outContainer) *outContainer = NULL;
+    if (outName && outNameCap > 0) outName[0] = 0;
+    if (outIndex) *outIndex = 0;
+    if (outHasIndex) *outHasIndex = 0;
+    if (outIsCount) *outIsCount = 0;
+    if (!a64_image() || !self || !ctx || !outContainer || !outName || outNameCap < 2) return 0;
+    d = (unsigned char*)self + offset;
+    if (!ConsoleCmd_IsReadable(d, 208) || !d[8] || d[9] || d[10] || d[11] || d[14]
+        || *(void**)(d + A64_SELECTOR_A) || *(void**)(d + A64_SELECTOR_B)) return 0;
+    len = *(unsigned long long*)(d + A64_TEXT + 16);
+    cap = *(unsigned long long*)(d + A64_TEXT + 24);
+    text = cap <= 15 ? d + A64_TEXT : *(unsigned char**)(d + A64_TEXT);
+    if (!len || len >= outNameCap || len > cap || !ConsoleCmd_IsReadable(text, (size_t)len + 1)
+        || text[len] || memchr(text, 0, (size_t)len)) return 0;
+    memcpy(outName, text, (size_t)len);
+    outName[len] = 0;
+    *outContainer = ((A64Resolve)(a64_image() + NativeAdapter_RegistryRva(NS_CONTAINER)))(
+        d, ctx, &a, &b, &extra[0], &extra[1], &extra[2], &extra[3], &extra[4], &extra[5]);
+    if (!*outContainer || !ConsoleCmd_IsReadable(*outContainer, 56)) return 0;
+    selector = *(void**)(d + A64_SELECTOR);
+    if (selector) {
+        typedef long long* (__fastcall *ParamFn)(void*, long long*, void*, void*, unsigned char);
+        if (outHasIndex) *outHasIndex = 1;
+        if (!ConsoleCmd_IsReadable(selector, 208)) return 0;
+        if (*((unsigned char*)selector + A64_COUNT_FLAG)) {
+            if (outIsCount) *outIsCount = 1;
+            if (outIndex) *outIndex = -1;
+            return 1;
+        }
+        if (!Trigger_ScopeView(ctx, &view)) return 0;
+        if (*((unsigned char*)selector + 11)) return 0;
+        ((ParamFn)(a64_image() + NativeAdapter_RegistryRva(NS_PARAM_GET)))(selector, &raw, ctx, NULL, 0);
+        if (raw < 0 || raw % 100000 || raw / 100000 > 4096) return 0;
+        if (outIndex) *outIndex = (int)(raw / 100000);
+    }
+    return 1;
+}
+
+int Array64_ApiReadLen(void* container, const char* name, int* outLen)
+{
+    long long raw = 0;
+    int len = 0, gen = 0;
+    if (!a64_image() || !container || !name || !outLen) return 0;
+    if (Array64Group_Read(container, name, -1, -1, &raw, &len, &gen) != 2) return 0;
+    *outLen = len;
+    return 1;
+}
+
+int Array64_ApiReadElem(void* container, const char* name, int index, long long* outRaw)
+{
+    int len = 0, gen = 0;
+    if (!a64_image() || !container || !name || index < 0 || !outRaw) return 0;
+    return Array64Group_Read(container, name, index, -1, outRaw, &len, &gen) == 1 ? 1 : 0;
+}
+
+int Array64_ApiRunOp(void* container, const char* name, int operation, int index, int indexed, long long rhs, int nativeMode)
+{
+    char scope[40], path[MAX_PATH];
+    int n, g, status = -901, size = 0;
+    unsigned long long lineage;
+    long long value = 0;
+    unsigned int stamps[8], nonce[4], bytes = 0;
+    unsigned char* record = NULL;
+    Array64Journal* journal = NULL;
+    Array64ShapeWork* work = NULL;
+    static const char* labels[] = {"create","append","insert","erase","clear","resize","set","recover","log"};
+    char roots[6][40];
+
+    if (!a64_image() || !container || !name || operation < 0 || operation > 7) return -901;
+    if (!ag_name(name, roots)) return -901;
+    if ((operation == 2 || operation == 3 || operation == 6) != (indexed != 0)) return -901;
+    if (operation == 0 || operation == 5) {
+        if (rhs < 0 || rhs % 100000 || rhs / 100000 > 4096) return -901;
+        size = (int)(rhs / 100000);
+        rhs = 0;
+    }
+    if (operation == 0) {
+        int owned = 0;
+        if (!ag_inventory(container, roots, &owned) || owned || !as_owner_absent(container, name) || !aj_absent(container, name)) {
+            a64_status(container, labels[operation], name, -2);
+            return -2;
+        }
+    }
+    if (!a64_identity(container, operation == 0, scope, &lineage)) { status = -902; goto done; }
+    if (!a64_path(scope, name, path)) { status = -903; goto done; }
+    record = (unsigned char*)malloc(100000);
+    journal = (Array64Journal*)malloc(sizeof(*journal));
+    work = (Array64ShapeWork*)malloc(sizeof(*work));
+    if (!record || !journal || !work) { status = -903; goto done; }
+    if (operation == 7) {
+        if (!a64_load(path, record, &bytes)) { status = -903; goto done; }
+        {
+            int result = Array64_JournalRecover(container, name, scope, lineage, record, bytes, journal, 0);
+            if (result == 1) status = 0;
+            else {
+                int finalized = Array64_JournalFinish(container, name, scope, lineage, record, bytes, journal, 1);
+                if (finalized < 0) finalized = Array64_JournalFinish(container, name, scope, lineage, record, bytes, journal, 2);
+                if (finalized < 0) finalized = Array64_JournalFinish(container, name, scope, lineage, record, bytes, journal, 3);
+                status = finalized > 0 ? 0 : result;
+            }
+        }
+        goto done;
+    }
+    if (operation == 0) {
+        g = 0;
+        if (!a64_random(stamps, 8)) { status = -903; goto done; }
+    } else if (Array64Group_Read(container, name, -1, -1, &value, &n, &g) != 2) {
+        status = -904;
+        goto done;
+    }
+    if (!a64_random(nonce, 4)) { status = -903; goto done; }
+    status = Array64_JournalPrepare(container, name, scope, lineage, operation, index, g, rhs, nativeMode ? 0 : 1,
+        size, operation == 0 ? stamps : NULL, nonce, record, 100000, &bytes, journal);
+    if (status != 1) goto done;
+    if (!a64_store(path, record, bytes, nonce[0])) { status = -903; goto done; }
+    status = Array64_JournalBegin(container, name, scope, lineage, record, bytes, journal);
+    if (status != 1) goto done;
+    status = Array64_JournalApply(container, name, scope, lineage, record, bytes, journal, work, 0, 0);
+    if (status == 1) status = 0;
+done:
+    a64_status(container, labels[operation], name, status);
+    free(record);
+    free(journal);
+    free(work);
+    return status;
+}
+
 static void a64_execute(void* self,void* ctx,int operation,int native_mode)
 {
-    void* c=NULL;char name[21]="?",scope[40],path[MAX_PATH],shown[48];int index,indexed,count_index,n,g,status=-901,size=0;
-    unsigned long long lineage;long long rhs=0,value=0;unsigned int stamps[8],nonce[4],bytes=0;TriggerScopeView view;
-    unsigned char* record=NULL;Array64Journal* journal=NULL;Array64ShapeWork* work=NULL;const char* opname;
+    void* c=NULL;char name[21]="?",shown[48];int index,indexed,count_index,n,g,status=-901;
+    long long rhs=0,value=0;TriggerScopeView view;
     static const char* labels[]={"create","append","insert","erase","clear","resize","set","recover","log"};
-    opname=labels[operation];
-    if(!a64_target(self,ctx,A64_FIRST,&c,name,&index,&indexed,&count_index)||count_index)goto done;
-    if(operation!=8&&((operation==2||operation==3||operation==6)!=indexed))goto done;
+    if(!a64_target(self,ctx,A64_FIRST,&c,name,&index,&indexed,&count_index)||count_index){a64_status(c,labels[operation],name,status);return;}
     if(operation==8){
         if(Array64Group_Read(c,name,indexed?index:-1,-1,&value,&n,&g)==(indexed?1:2)){
             Trigger_FormatRaw(indexed?value:n*100000LL,shown,sizeof(shown));Plugin_Log("[array64-value] %s^%d=%s gen=%d",name,indexed?index:-1,shown,g);status=0;
-        }else status=-904;goto done;
+        }else status=-904;
+        a64_status(c,labels[operation],name,status);return;
     }
-    if(operation!=7&&(!Trigger_ScopeView(ctx,&view)||!Trigger_ReadRawParameter(self,&view,A64_SECOND,&rhs)))goto done;
-    if(operation==0||operation==5){if(rhs<0||rhs%100000||rhs/100000>4096)goto done;size=(int)(rhs/100000);rhs=0;}
-    if(operation==0){char roots[6][40];int owned;if(!ag_name(name,roots)||!ag_inventory(c,roots,&owned)||owned||!as_owner_absent(c,name)||!aj_absent(c,name)){status=-2;goto done;}}
-    if(!a64_identity(c,operation==0,scope,&lineage)){status=-902;goto done;}
-    if(!a64_path(scope,name,path)){status=-903;goto done;}
-    record=(unsigned char*)malloc(100000);journal=(Array64Journal*)malloc(sizeof(*journal));work=(Array64ShapeWork*)malloc(sizeof(*work));
-    if(!record||!journal||!work){status=-903;goto done;}
-    if(operation==7){
-        if(!a64_load(path,record,&bytes)){status=-903;goto done;}
-        int result=Array64_JournalRecover(c,name,scope,lineage,record,bytes,journal,0);
-        if(result==1)status=0;else{
-            int finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,1);
-            if(finalized<0)finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,2);
-            if(finalized<0)finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,3);
-            status=finalized>0?0:result;
-        }goto done;
-    }
-    if(operation==0){g=0;if(!a64_random(stamps,8)){status=-903;goto done;}}
-    else if(Array64Group_Read(c,name,-1,-1,&value,&n,&g)!=2){status=-904;goto done;}
-    if(!a64_random(nonce,4)){status=-903;goto done;}
-    status=Array64_JournalPrepare(c,name,scope,lineage,operation,index,g,rhs,native_mode?0:1,size,operation==0?stamps:NULL,nonce,record,100000,&bytes,journal);
-    if(status!=1)goto done;
-    if(!a64_store(path,record,bytes,nonce[0])){status=-903;goto done;}
-    status=Array64_JournalBegin(c,name,scope,lineage,record,bytes,journal);if(status!=1)goto done;
-    status=Array64_JournalApply(c,name,scope,lineage,record,bytes,journal,work,0,0);
-    if(status==1)status=0;
-done:
-    a64_status(c,opname,name,status);free(record);free(journal);free(work);
+    if(operation!=7&&(!Trigger_ScopeView(ctx,&view)||!Trigger_ReadRawParameter(self,&view,A64_SECOND,&rhs))){a64_status(c,labels[operation],name,status);return;}
+    Array64_ApiRunOp(c,name,operation,index,indexed,rhs,native_mode);
 }
 
 static void* g_a64vt[ARRAY64_EFFECT_COUNT][26];
