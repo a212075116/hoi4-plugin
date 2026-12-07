@@ -1,9 +1,11 @@
 #include "protocol.h"
 #include "completion.h"
 #include "command_catalog.h"
+#include "console_gui.h"
 #include "owned_kernel_handle.h"
 #include <tlhelp32.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <iostream>
 #include <string>
@@ -28,6 +30,7 @@ static std::atomic<int> g_filter(0);
 static HANDLE g_in, g_out;
 static DWORD g_oldMode;
 static bool g_console;
+static bool g_guiMode;
 static bool g_interactiveLane;
 static bool g_readOnly;
 static HANDLE g_cancel;
@@ -123,6 +126,10 @@ static WORD LineAttributes(const std::wstring& line, WORD normal) {
     return (normal & ~0x0f) | foreground;
 }
 static void Print(const std::wstring& line) {
+    if (g_guiMode) {
+        ConsoleGui::PostLine(line);
+        return;
+    }
     std::lock_guard<std::mutex> lock(g_display);
     CONSOLE_SCREEN_BUFFER_INFO before;
     bool display = g_console && GetConsoleScreenBufferInfo(g_out, &before);
@@ -156,6 +163,11 @@ static int StatusColorSelfTest() {
     check(L"[warning] warning",14);
     check(L"[waring] warning",14);
     check(L"[info] info",11);
+    auto checkRgb = [&](const wchar_t* line, COLORREF rgb) { ++count; if (ConsoleGui::LineRgb(line) != rgb) ++failed; };
+    checkRgb(L"[function:available] ok", RGB(92, 230, 138));
+    checkRgb(L"[function:unavailable] blocked", RGB(224, 123, 255));
+    checkRgb(L"[error] boom", RGB(255, 107, 107));
+    checkRgb(L"[info] help", RGB(86, 212, 245));
     printf("status-color checks=%d failed=%d green=10 purple=13 background-preserved=1\n",count,failed);
     return failed?1:0;
 }
@@ -395,7 +407,11 @@ static void Logs(std::wstring root) {
         }
         Sleep(pending ? 5 : 200);
     }
-    if (!g_stop) { Print(L"[CONSOLE] Game exited; closing console."); g_stop = true; }
+    if (!g_stop) {
+        Print(L"[CONSOLE] Game exited; closing console.");
+        g_stop = true;
+        if (g_guiMode) ConsoleGui::PostGameExited();
+    }
 }
 
 class CommandQueue {
@@ -639,9 +655,48 @@ static int SelfTest() {
     DeleteFileW(file); printf("%d/%d\n",count,total); return count==total?0:1;
 }
 
-int wmain(int argc, wchar_t** argv) {
+static void AttachCliStdio() {
+    HANDLE outH = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE errH = GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE inH = GetStdHandle(STD_INPUT_HANDLE);
+    bool outRedir = outH && outH != INVALID_HANDLE_VALUE && GetFileType(outH) != FILE_TYPE_UNKNOWN;
+    bool errRedir = errH && errH != INVALID_HANDLE_VALUE && GetFileType(errH) != FILE_TYPE_UNKNOWN;
+    bool inRedir = inH && inH != INVALID_HANDLE_VALUE && GetFileType(inH) != FILE_TYPE_UNKNOWN;
+    if ((!outRedir || !errRedir || !inRedir) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* fp = NULL;
+        if (!outRedir) freopen_s(&fp, "CONOUT$", "w", stdout);
+        if (!errRedir) freopen_s(&fp, "CONOUT$", "w", stderr);
+        if (!inRedir) freopen_s(&fp, "CONIN$", "r", stdin);
+        std::ios::sync_with_stdio();
+        std::cin.clear();
+        std::cout.clear();
+        std::cerr.clear();
+    }
+}
+
+static bool IsCliInvocation(int argc, wchar_t** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (!wcscmp(argv[i], L"--status-color-self-test") ||
+            !wcscmp(argv[i], L"--self-test") ||
+            !wcscmp(argv[i], L"--completion-self-test") ||
+            !wcscmp(argv[i], L"--session-stdio") ||
+            !wcscmp(argv[i], L"--interactive-command") ||
+            !wcscmp(argv[i], L"--command") ||
+            !wcscmp(argv[i], L"--complete") ||
+            !wcscmp(argv[i], L"--logs-ms") ||
+            !wcscmp(argv[i], L"--terminal")) return true;
+        if (!wcscmp(argv[i], L"--pid") || !wcscmp(argv[i], L"--log-dir")) { ++i; continue; }
+        if (!wcscmp(argv[i], L"--read-only")) continue;
+        return true;
+    }
+    return false;
+}
+
+static int RunMain(HINSTANCE hInstance, int argc, wchar_t** argv) {
     std::wstring command;
-    DWORD logsMs = 0; bool sessionStdio = false, completionOnly = false;
+    DWORD logsMs = 0; bool sessionStdio = false, completionOnly = false, terminalMode = false;
+    bool cliMode = IsCliInvocation(argc, argv);
+    if (cliMode) AttachCliStdio();
     for (int i = 1; i < argc; ++i) {
         if (!wcscmp(argv[i], L"--status-color-self-test")) return StatusColorSelfTest();
         if (!wcscmp(argv[i], L"--self-test")) return SelfTest();
@@ -649,6 +704,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!wcscmp(argv[i], L"--pid") && i + 1 < argc) g_pid = wcstoul(argv[++i], NULL, 10);
         else if (!wcscmp(argv[i], L"--session-stdio")) { sessionStdio = true; g_interactiveLane = true; }
         else if (!wcscmp(argv[i], L"--read-only")) g_readOnly = true;
+        else if (!wcscmp(argv[i], L"--terminal")) terminalMode = true;
         else if (!wcscmp(argv[i], L"--log-dir") && i + 1 < argc) g_logDirectory = argv[++i];
         else if (!wcscmp(argv[i], L"--interactive-command") && i + 1 < argc) { command = argv[++i]; g_interactiveLane = true; }
         else if (!wcscmp(argv[i], L"--command") && i + 1 < argc) command = argv[++i];
@@ -657,26 +713,37 @@ int wmain(int argc, wchar_t** argv) {
             logsMs = wcstoul(argv[++i], NULL, 10);
             if (!logsMs || logsMs > 60000) { fprintf(stderr, "--logs-ms range: 1..60000\n"); return 2; }
         }
-        else { fwprintf(stderr, L"Usage: hoi4_debug_console.exe [--pid GAME_PID] [--command \"game command\" | --complete PREFIX | --logs-ms 1000] | --self-test | --completion-self-test\n"); return 2; }
+        else { fwprintf(stderr, L"Usage: hoi4_debug_console.exe [--pid GAME_PID] [--command \"game command\" | --complete PREFIX | --logs-ms 1000 | --terminal] | --self-test | --completion-self-test\n"); return 2; }
     }
     if (g_readOnly && (completionOnly || !command.empty())) { fprintf(stderr, "Read-only viewer does not accept game commands or completion.\n"); return 2; }
     if (!g_pid) {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W e = {sizeof(e)};
         if (Process32FirstW(snap, &e)) do {
             if (!_wcsicmp(e.szExeFile, L"hoi4.exe")) {
-                if (g_pid) { CloseHandle(snap); fprintf(stderr, "Multiple games: specify --pid.\n"); return 2; }
+                if (g_pid) {
+                    CloseHandle(snap);
+                    if (!cliMode) MessageBoxW(NULL, L"Multiple hoi4.exe instances detected. Specify --pid <PID>.", L"HOI4 External Debug Console", MB_OK | MB_ICONWARNING);
+                    else fprintf(stderr, "Multiple games: specify --pid.\n");
+                    return 2;
+                }
                 g_pid = e.th32ProcessID;
             }
         } while (Process32NextW(snap, &e));
         CloseHandle(snap);
     }
     g_game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, g_pid);
-    if (!g_game) { fprintf(stderr, "Game is not running or cannot be opened.\n"); return 2; }
-    wchar_t gamePath[32768]; DWORD len = _countof(gamePath);
-    if (!QueryFullProcessImageNameW(g_game, 0, gamePath, &len)) return 2;
-    wchar_t* slash = wcsrchr(gamePath, L'\\');
+    if (!g_game) {
+        if (!cliMode) MessageBoxW(NULL, L"Hearts of Iron IV (hoi4.exe) is not running.\nStart the game first, or launch with -out_console.", L"HOI4 External Debug Console", MB_OK | MB_ICONINFORMATION);
+        else fprintf(stderr, "Game is not running or cannot be opened.\n");
+        return 2;
+    }
+    wchar_t gameExePath[32768]; DWORD len = _countof(gameExePath);
+    if (!QueryFullProcessImageNameW(g_game, 0, gameExePath, &len)) return 2;
+    std::wstring fullExePath(gameExePath);
+    wchar_t* slash = wcsrchr(gameExePath, L'\\');
     if (!slash || _wcsicmp(slash + 1, L"hoi4.exe")) { fprintf(stderr, "PID is not hoi4.exe.\n"); return 2; }
     *slash = 0;
+    std::wstring gamePath(gameExePath);
     if (logsMs && !command.empty()) { fprintf(stderr, "Choose --command or --logs-ms, not both.\n"); return 2; }
     g_cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!g_cancel) return 2;
@@ -734,7 +801,45 @@ int wmain(int argc, wchar_t** argv) {
     }
     wchar_t mutexName[120]; _snwprintf_s(mutexName, _countof(mutexName), _TRUNCATE, L"Local\\hoi4-plugin-console-%lu", g_pid);
     g_mutex = CreateMutexW(NULL, FALSE, mutexName);
-    if (!g_mutex || GetLastError() == ERROR_ALREADY_EXISTS) { fprintf(stderr, "Console is already open for this game.\n"); return 0; }
+    if (!g_mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (!terminalMode) ConsoleGui::FocusExistingWindow(g_pid);
+        else fprintf(stderr, "Console is already open for this game.\n");
+        if (g_mutex) CloseHandle(g_mutex);
+        CloseHandle(g_cancel); CloseHandle(g_game);
+        return 0;
+    }
+    if (!terminalMode) {
+        g_guiMode = true;
+        g_interactiveLane = true;
+        CommandQueue commands(ExecuteLine);
+        std::thread logs(Logs, gamePath);
+        ConsoleGui::Config guiCfg;
+        guiCfg.gamePid = g_pid;
+        guiCfg.readOnly = g_readOnly;
+        guiCfg.gameExePath = fullExePath;
+        guiCfg.gameDir = gamePath;
+        guiCfg.title = g_readOnly ? L"HOI4 External Debug Console [Read-Only]" : L"HOI4 External Debug Console";
+        ConsoleGui::Callbacks guiCb;
+        guiCb.submitCommand = [&](const std::string& cmdLine) {
+            if (!commands.Submit(cmdLine)) Print(L"[warning] Queue busy; command not accepted.");
+        };
+        guiCb.completePrefix = [&](const std::string& prefix, std::vector<std::string>& outNames, std::string& outErr) {
+            outNames = CommandCatalog::Query(g_pid, prefix, outErr);
+        };
+        guiCb.setFilter = [&](int filter) { g_filter = filter; };
+        guiCb.onStop = [&]() {
+            g_stop = true;
+            if (g_cancel) SetEvent(g_cancel);
+        };
+        int rc = ConsoleGui::Run(hInstance, guiCfg, guiCb);
+        g_stop = true;
+        if (g_cancel) SetEvent(g_cancel);
+        commands.Stop();
+        if (logs.joinable()) logs.join();
+        if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
+        CloseHandle(g_cancel); CloseHandle(g_mutex); CloseHandle(g_game);
+        return rc;
+    }
     g_in = GetStdHandle(STD_INPUT_HANDLE); g_out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD outMode;
     g_console = GetConsoleMode(g_in, &g_oldMode) && GetConsoleMode(g_out, &outMode);
@@ -806,5 +911,13 @@ int wmain(int argc, wchar_t** argv) {
     }
     g_stop = true; commands.Stop(); logs.join(); SetConsoleMode(g_in, g_oldMode);
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
-    CloseHandle(g_mutex); CloseHandle(g_game); return 0;
+    CloseHandle(g_cancel); CloseHandle(g_mutex); CloseHandle(g_game); return 0;
+}
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    int rc = RunMain(hInstance, argc, argv);
+    if (argv) LocalFree(argv);
+    return rc;
 }

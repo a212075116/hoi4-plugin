@@ -2,7 +2,7 @@
 
 ## 1. External Debug Console (`hoi4_debug_console.exe`)
 
-`hoi4_debug_console.exe` runs as a separate Windows console process connected to the running game via named pipes, offering live log tailing, command history, and read-only Tab completion.
+`hoi4_debug_console.exe` runs as a separate native dark Win32 window grouped directly under **Hearts of Iron IV** on the Windows taskbar (with HOI4's own icon and shared `AppUserModelID`, independent of Windows Terminal / `conhost.exe`), offering colorized live log tailing, command history, read-only Tab completion, and `<command> -help_this` inspection.
 
 > **Multiplayer Boundary**: External console command execution is automatically disabled in multiplayer games.
 
@@ -23,6 +23,7 @@
 | `--log-dir <DIR>` | Override the log directory scanned by the console client (reads `game.log`, `error.log`, `plugin.log` or `mod_loader.log`, and `hoi4plugin_function_log.log`) |
 | `--read-only` | Connect in read-only mode (disables command submission) |
 | `--session-stdio` | Line-oriented interactive stdio session mode |
+| `--terminal` | Use the classic text-terminal interface inside an existing shell instead of the native GUI window |
 | `--self-test` | Run offline client protocol/logic self-tests |
 | `--completion-self-test` | Run offline completion & profile-binding self-tests |
 | `--status-color-self-test` | Run console status color formatting self-tests |

@@ -8,6 +8,8 @@
 #define CON_MANAGER_SPAN (CON_UI_STATE + 8)
 #include <sddl.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <propsys.h>
 #include <stdio.h>
 #include <string.h>
 #include "console_cmd.h"
@@ -201,6 +203,102 @@ static long long __fastcall Frame(long long object, char mode) {
 static HWND g_stableWindow;
 static DWORD g_stableTid;
 static int g_windowStableTicks;
+static volatile LONG g_procAppIdSet;
+
+static void SetPropStrC(IPropertyStore* store, const PROPERTYKEY* key, const wchar_t* value,
+                        LPVOID (WINAPI *coAlloc)(SIZE_T), HRESULT (WINAPI *pvClear)(PROPVARIANT*)) {
+    PROPVARIANT pv;
+    size_t bytes;
+    if (!store || !key || !value || !coAlloc || !pvClear) return;
+    memset(&pv, 0, sizeof(pv));
+    bytes = (wcslen(value) + 1) * sizeof(wchar_t);
+    pv.pwszVal = (LPWSTR)coAlloc(bytes);
+    if (!pv.pwszVal) return;
+    memcpy(pv.pwszVal, value, bytes);
+    pv.vt = VT_LPWSTR;
+    store->lpVtbl->SetValue(store, key, &pv);
+    pvClear(&pv);
+}
+
+static void BindSingleWindowAppId(HWND hwnd) {
+    typedef HRESULT (WINAPI *ShGetPropFn)(HWND, REFIID, void**);
+    typedef HRESULT (WINAPI *SetProcAppIdFn)(PCWSTR);
+    typedef HRESULT (WINAPI *CoInitFn)(LPVOID, DWORD);
+    typedef void (WINAPI *CoUninitFn)(void);
+    typedef LPVOID (WINAPI *CoAllocFn)(SIZE_T);
+    typedef HRESULT (WINAPI *PvClearFn)(PROPVARIANT*);
+    static const GUID kIidPropStore = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99}};
+    static const PROPERTYKEY kPkeyId = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 5};
+    static const PROPERTYKEY kPkeyCmd = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 2};
+    static const PROPERTYKEY kPkeyIcon = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 3};
+    static const PROPERTYKEY kPkeyName = {{0x9f4c2855, 0x9f79, 0x4b39, {0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3}}, 4};
+    HMODULE shell32, ole32;
+    ShGetPropFn shGetProp;
+    SetProcAppIdFn setProcAppId;
+    CoInitFn coInit;
+    CoUninitFn coUninit;
+    CoAllocFn coAlloc;
+    PvClearFn pvClear;
+    IPropertyStore* store = NULL;
+    PROPVARIANT existing;
+    HRESULT initHr;
+    wchar_t exe[MAX_PATH], quoted[MAX_PATH + 8], iconRes[MAX_PATH + 8];
+    shell32 = LoadLibraryW(L"shell32.dll");
+    ole32 = LoadLibraryW(L"ole32.dll");
+    if (!shell32 || !ole32) {
+        if (shell32) FreeLibrary(shell32);
+        if (ole32) FreeLibrary(ole32);
+        return;
+    }
+    setProcAppId = (SetProcAppIdFn)GetProcAddress(shell32, "SetCurrentProcessExplicitAppUserModelID");
+    if (setProcAppId && InterlockedCompareExchange(&g_procAppIdSet, 1, 0) == 0) {
+        setProcAppId(L"ParadoxInteractive.HeartsOfIronIV");
+    }
+    shGetProp = (ShGetPropFn)GetProcAddress(shell32, "SHGetPropertyStoreForWindow");
+    coInit = (CoInitFn)GetProcAddress(ole32, "CoInitializeEx");
+    coUninit = (CoUninitFn)GetProcAddress(ole32, "CoUninitialize");
+    coAlloc = (CoAllocFn)GetProcAddress(ole32, "CoTaskMemAlloc");
+    pvClear = (PvClearFn)GetProcAddress(ole32, "PropVariantClear");
+    if (hwnd && shGetProp && coInit && coUninit && coAlloc && pvClear) {
+        initHr = coInit(NULL, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(shGetProp(hwnd, &kIidPropStore, (void**)&store)) && store) {
+            memset(&existing, 0, sizeof(existing));
+            if (FAILED(store->lpVtbl->GetValue(store, &kPkeyId, &existing))
+                || existing.vt != VT_LPWSTR || !existing.pwszVal || !existing.pwszVal[0]) {
+                SetPropStrC(store, &kPkeyId, L"ParadoxInteractive.HeartsOfIronIV", coAlloc, pvClear);
+                if (GetModuleFileNameW(NULL, exe, MAX_PATH) > 0) {
+                    _snwprintf_s(quoted, _countof(quoted), _TRUNCATE, L"\"%s\"", exe);
+                    _snwprintf_s(iconRes, _countof(iconRes), _TRUNCATE, L"%s,0", exe);
+                    SetPropStrC(store, &kPkeyCmd, quoted, coAlloc, pvClear);
+                    SetPropStrC(store, &kPkeyIcon, iconRes, coAlloc, pvClear);
+                    SetPropStrC(store, &kPkeyName, L"Hearts of Iron IV", coAlloc, pvClear);
+                }
+                store->lpVtbl->Commit(store);
+                Plugin_Log("[debugconsole] taskbar appid bound to hoi4 window=%p", (void*)hwnd);
+            }
+            pvClear(&existing);
+            store->lpVtbl->Release(store);
+        }
+        if (SUCCEEDED(initHr)) coUninit();
+    }
+    FreeLibrary(ole32);
+    FreeLibrary(shell32);
+}
+
+static BOOL CALLBACK BindOwnedTopWindows(HWND w, LPARAM unused) {
+    DWORD pid = 0;
+    (void)unused;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && !GetWindow(w, GW_OWNER) && IsWindowVisible(w)) {
+        BindSingleWindowAppId(w);
+    }
+    return TRUE;
+}
+
+static void EnsureGameWindowAppId(HWND hwnd) {
+    BindSingleWindowAppId(hwnd);
+    EnumWindows(BindOwnedTopWindows, 0);
+}
 
 static BOOL CALLBACK FindWindowThread(HWND w, LPARAM unused) {
     DWORD pid = 0, tid = GetWindowThreadProcessId(w, &pid);
@@ -213,6 +311,7 @@ static BOOL CALLBACK FindWindowThread(HWND w, LPARAM unused) {
             g_stableTid = tid;
             g_windowStableTicks = 1;
         } else if (++g_windowStableTicks >= 10) {
+            EnsureGameWindowAppId(w);
             g_thread = tid;
         }
         return FALSE;
@@ -226,6 +325,7 @@ static int OpenHelper(void) {
     PROCESS_INFORMATION pi;
     wchar_t* slash;
     int ok = 0;
+    EnsureGameWindowAppId(g_stableWindow);
     AcquireSRWLockExclusive(&g_helperLock);
     if (g_helper && WaitForSingleObject(g_helper, 0) == WAIT_TIMEOUT) { ReleaseSRWLockExclusive(&g_helperLock); return 1; }
     if (g_helper) { CloseHandle(g_helper); g_helper = NULL; }
@@ -239,7 +339,7 @@ static int OpenHelper(void) {
     slash = wcsrchr(exe, L'\\'); if (!slash) { ReleaseSRWLockExclusive(&g_helperLock); return 0; }
     wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"hoi4_debug_console.exe");
     _snwprintf_s(command, _countof(command), _TRUNCATE, L"\"%s\" --pid %lu", exe, GetCurrentProcessId());
-    if (CreateProcessW(exe, command, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)) {
+    if (CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         g_helper = pi.hProcess; CloseHandle(pi.hThread);
         ok = 1;
         Plugin_Log("[debugconsole] helper pid=%lu", pi.dwProcessId);
@@ -435,6 +535,7 @@ static DWORD WINAPI StartDebugService(LPVOID unused) {
 
 void DebugConsole_RegisterCommands(void) {
     CmdDef def = {"debugconsole", "Open external debug console", NULL, 0, {0}, OpenCommand};
+    EnsureGameWindowAppId(NULL);
     if (ConsoleCmd_RegisterAll(&def, 1) > 0) InterlockedExchange(&g_commandsReady, 1);
 }
 

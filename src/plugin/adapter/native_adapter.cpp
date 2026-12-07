@@ -432,6 +432,6 @@ void NativeAdapter_OpenLogConsole(void) {
     std::wstring helper=g_root+L"\\hoi4_debug_console.exe";
     wchar_t command[32768];_snwprintf_s(command,_countof(command),_TRUNCATE,L"\"%s\" --pid %lu --read-only",helper.c_str(),GetCurrentProcessId());
     STARTUPINFOW si={sizeof(si)};PROCESS_INFORMATION pi={};
-    if(CreateProcessW(helper.c_str(),command,nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,g_root.c_str(),&si,&pi)) {CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
+    if(CreateProcessW(helper.c_str(),command,nullptr,nullptr,FALSE,0,nullptr,g_root.c_str(),&si,&pi)) {CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
     else NativeAdapter_Report("console.log_viewer",0,"HELPER_LAUNCH_FAILED");
 }
