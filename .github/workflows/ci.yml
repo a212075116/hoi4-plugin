@@ -31,7 +31,10 @@ jobs:
           $out = & msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
           $out | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $warns = $out | Select-String -Pattern ':\s*(?:warning|警告)\s+[A-Z]+\d+'
+          $sp = & msbuild examples\sample_plugin\sample_plugin.vcxproj /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
+          $sp | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $warns = ($out + $sp) | Select-String -Pattern ':\s*(?:warning|警告)\s+[A-Z]+\d+'
           if ($warns) {
             Write-Error "Build emitted compiler warnings"
             exit 1
@@ -80,7 +83,7 @@ jobs:
                   oi = struct.unpack_from("<H", d, r2o(orva) + i * 2)[0]
                   res[d[no:d.index(b"\x00", no)].decode("ascii")] = base + oi
               return res
-          for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe"):
+          for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe", "plugins/sample_plugin.dll"):
               p = pathlib.Path("build/Release") / name
               raw = p.read_bytes()
               bad = [x for x in pe_imports(p) if x.lower().startswith(bad_prefixes)]

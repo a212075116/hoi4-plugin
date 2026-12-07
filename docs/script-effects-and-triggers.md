@@ -135,3 +135,4 @@ add_time_for_days = 7
 | `plugin_trigger_scope` | Boolean | Returns `true` when evaluated inside a valid scope |
 | `plugin_value_half` | Value | Fixed-point value comparison trigger returning `0.5` |
 | `plugin_check_variable64` | Variable | Scoped 64-bit variable comparison trigger |
+| `hoi4_plugin_host_ready` | Boolean | Always evaluates to `true` when the `hoi4-plugin` host platform is active |

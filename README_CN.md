@@ -6,6 +6,7 @@
 
 ## 主要功能
 
+- **子插件宿主平台与单头文件 C SDK（`include/hoi4_plugin_sdk.h`）**：基于稳定版本化 C ABI（`Hoi4HostApiV1`）从 `plugins\*.dll` 加载外部 Windows x64 子插件，内置异常隔离、重名校验、`plugins.ini` 禁用配置与版本化服务查询（`hoi4.camera.v1`、`hoi4.date.v1`）。
 - **64 位脚本数值系统（`variable64` 与 `Array64`）**：提供 64 位标量变量 Effect（7 个）与带日志持久化保护的显式数组（10 个 Effect + 1 个 Trigger），避免脚本大数运算溢出。
 - **自定义 Effect / Trigger 注册接口**：提供简洁的 C 宏与注册 API，便于 Mod 或原生扩展新增自定义脚本效果、布尔/数值/变量触发器与提示文本。
 - **摄像机高度与游戏日期控制**：同时提供脚本 Effect 与控制台指令，支持平滑调整镜头高度及上下限、直接设置或增减游戏日期并刷新界面。
@@ -20,6 +21,8 @@
 | `src/carrier/` | 载体 DLL（`D3DCOMPILER_47.dll`），动态代理系统目录原版 `D3DCOMPILER_47.dll`（29 项导出、免重命名原游戏文件）并加载主插件 |
 | `src/plugin/` | 主插件 DLL（`hoi4_mod_plugin.dll`）与各 C/C++ 功能模块 |
 | `src/debug_console/` | 独立进程外部调试控制台（`hoi4_debug_console.exe`） |
+| `include/` | 面向外部子插件的单头文件公开 C SDK（`hoi4_plugin_sdk.h`，ABI v1） |
+| `examples/sample_plugin/` | 独立编译的官方示例子插件（演示注册指令、Effect 与 Trigger） |
 | `bindings/` | 按游戏版本 SHA-256 命名的配置资料（`.profile`、`.registry`、`.symbols`） |
 | `dist/` | 预编译即用版 `Release\|x64` 静态运行库（`/MT`）产物（`D3DCOMPILER_47.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）与 `bindings/`（不纳入 Git，可直接用于发布或部署） |
 | `docs/` | 面向玩家、Mod 作者与 C/C++ 扩展开发者的接口文档 |
@@ -55,6 +58,7 @@ msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64
 
 ## 接口文档
 
+- [子插件平台与 SDK 开发指南](docs/subplugin-sdk.md) — 使用 `include/hoi4_plugin_sdk.h` 开发、构建与部署外部子插件
 - [脚本 Effect 与 Trigger 参考](docs/script-effects-and-triggers.md) — `variable64`、`Array64`、摄像机与日期 Effect，以及自定义 Trigger 用法
 - [外部控制台与游戏内指令](docs/console-and-commands.md) — `hoi4_debug_console.exe` 命令行参数、交互斜杠指令与全部游戏内控制台指令
 - [原生 C/C++ 扩展接口](docs/native-extension-api.md) — 注册自定义控制台指令、脚本 Effect、脚本 Trigger 及版本配置加载规范

@@ -22,6 +22,7 @@
 #include "SDK_RVA/variable64/array64_api.h"
 #include "plugin_registration.h"
 #include "adapter/native_adapter.h"
+#include "platform/plugin_host.h"
 
 #include "file_redirect.h"
 #include "process_block.h"
@@ -152,12 +153,14 @@ static PluginRegistrationStep g_effectSteps[] = {
     {"variable64", Var64_RegisterEffects, VAR64_EFFECT_COUNT, Var64_SyntaxHooksReady, 0, 0},
     {"array64", Array64_RegisterEffects, ARRAY64_EFFECT_COUNT, NULL, 0, 0},
     {"loadgame", Var64_RegisterLoadGameCommand, 1, NULL, 0, 0},
-    {"language", RegisterLanguageStep, 1, NULL, 0, 0}
+    {"language", RegisterLanguageStep, 1, NULL, 0, 0},
+    {"subplugins", PluginHost_RegisterEffectsStep, 1, NULL, 0, 0}
 };
 
 static PluginRegistrationStep g_triggerSteps[] = {
     {"demo", TriggerDemo_Register, TRIGGER_DEMO_COUNT, NULL, 0, 0},
-    {"array64", Array64_RegisterTriggers, ARRAY64_TRIGGER_COUNT, NULL, 0, 0}
+    {"array64", Array64_RegisterTriggers, ARRAY64_TRIGGER_COUNT, NULL, 0, 0},
+    {"host", PluginHost_RegisterTriggersStep, 1, NULL, 0, 0}
 };
 
 static const char* g_effectDisabled[sizeof(g_effectSteps) / sizeof(g_effectSteps[0])];
@@ -212,12 +215,13 @@ static DWORD WINAPI PluginThread(LPVOID p)
     int source, compat, ui;
     static const char* capabilities[] = {
         "achievement.source", "achievement.compatibility", "achievement.ui", "redirect.files", "redirect.process", "console.commands",
-        "registration.effects.camera", "registration.effects.date", "registration.effects.variable64", "registration.effects.array64", "registration.effects.loadgame", "registration.effects.language",
-        "registration.triggers.demo", "registration.triggers.array64", "commands.camera", "commands.camera.read", "commands.clock",
+        "platform.subplugins",
+        "registration.effects.camera", "registration.effects.date", "registration.effects.variable64", "registration.effects.array64", "registration.effects.loadgame", "registration.effects.language", "registration.effects.subplugins",
+        "registration.triggers.demo", "registration.triggers.array64", "registration.triggers.host", "commands.camera", "commands.camera.read", "commands.clock",
 #if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
         "commands.crash",
 #endif
-        "commands.achievement", "ui.date"
+        "commands.achievement", "commands.plugins", "ui.date"
     };
     (void)p;
     Plugin_Log("[plugin] thread start, pid=%lu", (unsigned long)GetCurrentProcessId());
@@ -258,6 +262,10 @@ static DWORD WINAPI PluginThread(LPVOID p)
         DebugConsole_Start();
     } else {
         NativeAdapter_OpenLogConsole();
+    }
+
+    if (GroupAvailable(NG_CORE, "platform.subplugins")) {
+        PluginHost_Initialize();
     }
 
     if (!NativeAdapter_CameraWriteAllowed()) DisableStep(&g_effectSteps[0], &g_effectDisabled[0], "CAMERA_WRITE_CONTRACT_NOT_APPROVED");
@@ -336,8 +344,9 @@ static DWORD WINAPI PluginThread(LPVOID p)
             Plugin_Log("[plugin] AchievementUi_RegisterCommands -> %d", ui);
             NativeAdapter_Report("commands.achievement", source == 2 && compat == 1 && ui == 1, source == 2 && compat == 1 && ui == 1 ? "ALL_FOUR_COMMANDS_REGISTERED" : "REGISTRATION_INCOMPLETE");
         }
-        if (NativeAdapter_GroupReady(NG_BRIDGE)) DebugConsole_RegisterCommands();
+        Plugin_Log("[plugin] PluginHost_RegisterConsole -> %d", PluginHost_RegisterConsole());
         Plugin_Log("[plugin] NativeAdapter_RegisterScriptDiagnostic -> %d", NativeAdapter_RegisterScriptDiagnostic());
+        if (NativeAdapter_GroupReady(NG_BRIDGE)) DebugConsole_RegisterCommands();
     } else {
         GroupAvailable(NG_CONSOLE, "commands.camera.read");
         GroupAvailable(NG_CONSOLE, "commands.clock");
@@ -345,12 +354,17 @@ static DWORD WINAPI PluginThread(LPVOID p)
         GroupAvailable(NG_CONSOLE, "commands.crash");
 #endif
         GroupAvailable(NG_CONSOLE, "commands.achievement");
+        GroupAvailable(NG_CONSOLE, "commands.plugins");
     }
 
     if (GroupAvailable(NG_GAMEDATE, "ui.date")) {
         int r = GameDateUi_Init();
         Plugin_Log("[plugin] GameDateUi_Init -> %d", r);
         NativeAdapter_Report("ui.date", r > 0, r > 0 ? "READY" : "INIT_FAILED");
+    }
+
+    if (NativeAdapter_GroupReady(NG_CORE)) {
+        PluginHost_NotifyGameReady();
     }
 
 #if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)

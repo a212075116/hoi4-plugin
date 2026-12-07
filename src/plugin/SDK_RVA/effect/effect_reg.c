@@ -94,14 +94,23 @@ void* Effect_NewInstance(void* vt)
     return inst;
 }
 
-float Effect_ParamFloat(void* self, void* ctx)
+int Effect_ParamFixed(void* self, void* ctx, long long* outFixed)
 {
     unsigned char* img = Effect_GetModuleBase();
     long long fixed = 0;
 
-    if (img == NULL || self == NULL || !NativeAdapter_RegistryReady()) return 0.0f;
-    if (!NativeMemory_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) return 0.0f;
+    if (outFixed != NULL) *outFixed = 0;
+    if (img == NULL || self == NULL || outFixed == NULL || !NativeAdapter_RegistryReady()) return 0;
+    if (!NativeMemory_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) return 0;
     ((GetParamFn)(img + NativeAdapter_RegistryRva(NS_PARAM_GET)))((unsigned char*)self + EFF_PARAM_FIRST, &fixed, ctx, 0, 0);
+    *outFixed = fixed;
+    return 1;
+}
+
+float Effect_ParamFloat(void* self, void* ctx)
+{
+    long long fixed = 0;
+    if (!Effect_ParamFixed(self, ctx, &fixed)) return 0.0f;
     return (float)((double)fixed / EFF_FIXED_SCALE);
 }
 
@@ -177,7 +186,23 @@ void* Effect_BuildTooltip(void* self, void* out, void* ctx, const char* locKey)
     return out;
 }
 
-int Effect_RegistryRegister(EffectDef* def)
+static int Effect_IsStaticTokenId(int id)
+{
+    unsigned char* img = Effect_GetModuleBase();
+    unsigned int rva = NativeAdapter_RegistryRva(NS_STATIC_TOKENS);
+    unsigned int count = NativeAdapter_StaticTokenCount();
+    unsigned int i;
+
+    if (img == NULL || id == 0 || rva == 0 || count == 0) return 0;
+    if (!NativeMemory_IsReadable(img + rva, (size_t)count * 72)) return 1;
+    for (i = 0; i < count; ++i) {
+        unsigned char* item = img + rva + (size_t)i * 72;
+        if (*(int*)item == id) return 1;
+    }
+    return 0;
+}
+
+static int Effect_RegistryRegisterInternal(EffectDef* def, int rejectStaticToken)
 {
     unsigned char* img;
     RegEntryFn reg;
@@ -201,6 +226,11 @@ int Effect_RegistryRegister(EffectDef* def)
 
     if (!Effect_AddToken(def->name, &id)) {
         Plugin_Log("[eff] Effect_AddToken failed: %s", def->name);
+        def->state = EFF_STATE_FAILED;
+        return 0;
+    }
+    if (rejectStaticToken && Effect_IsStaticTokenId(id)) {
+        Plugin_Log("[eff] static token collision rejected: %s (id=%d)", def->name, id);
         def->state = EFF_STATE_FAILED;
         return 0;
     }
@@ -233,6 +263,16 @@ int Effect_RegistryRegister(EffectDef* def)
     Plugin_Log("[eff] + %s  tokenId=%d  loc=%s  exec=%p",
                def->name, id, def->locKey, (void*)def->exec);
     return 1;
+}
+
+int Effect_RegistryRegister(EffectDef* def)
+{
+    return Effect_RegistryRegisterInternal(def, 0);
+}
+
+int Effect_RegistryRegisterChecked(EffectDef* def)
+{
+    return Effect_RegistryRegisterInternal(def, 1);
 }
 
 int Effect_RegistryRegisterAll(EffectDef** defs, int count)

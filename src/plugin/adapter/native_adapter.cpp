@@ -369,6 +369,30 @@ int NativeAdapter_ScriptTemplate(int kind,NativeScriptTemplate* out) {
 }
 const char* NativeAdapter_RegistryDiagnostic(void) {return g_scriptReason.c_str();}
 int NativeAdapter_CameraWriteAllowed(void) {return InterlockedCompareExchange(&g_prepared,0,0) && g_groupReady[NG_CAMERA_WRITE] && g_bound && g_profile.camera==g_fieldValues[NFL_CAMERA_OBJECT] && g_profile.height==g_fieldValues[NFL_CAMERA_HEIGHT] && g_profile.minimum==g_fieldValues[NFL_CAMERA_MINIMUM] && g_profile.maximum==g_fieldValues[NFL_CAMERA_MAXIMUM];}
+const char* NativeAdapter_ImageSha256(void) {return InterlockedCompareExchange(&g_prepared,0,0)?g_sha.c_str():"";}
+int NativeAdapter_GroupReadyByName(const char* name) {
+    if(!name || !name[0] || !InterlockedCompareExchange(&g_prepared,0,0))return 0;
+    if(!strcmp(name,"camera_read"))return g_bound?1:0;
+    if(!strcmp(name,"script_registry") || !strcmp(name,"effects_registry") || !strcmp(name,"triggers_registry"))return g_scriptReady?1:0;
+    for(const auto& g:kGroupSpecs)if(!strcmp(g.name,name))return g_groupReady[g.id]?1:0;
+    return 0;
+}
+int NativeAdapter_IsMultiplayer(void) {
+    typedef unsigned char (__fastcall *MpPred)(void*);
+    if(!NativeAdapter_GroupReady(NG_CONSOLE) || !g_base)return -1;
+    unsigned int mgrRva=NativeAdapter_Symbol(NSY_CMD_MANAGER);
+    unsigned int netOff=NativeAdapter_Field(NFL_CONSOLE_NETWORK);
+    if(!mgrRva || !netOff)return -1;
+    uintptr_t mgr=0,net=0,vt=0,fn=0;
+    if(!Ptr(g_base+mgrRva,mgr) || !mgr)return -1;
+    if(!Ptr((void*)(mgr+netOff),net) || !net)return -1;
+    if(!Ptr((void*)net,vt) || !vt)return -1;
+    if(!Ptr((void*)(vt+2*sizeof(void*)),fn) || !fn)return -1;
+    BYTE probe=0;
+    if(!Read((void*)fn,&probe,1))return -1;
+    __try {return ((MpPred)fn)((void*)net)?1:0;}
+    __except(EXCEPTION_EXECUTE_HANDLER) {return -1;}
+}
 const char* NativeAdapter_Diagnostic(void) {return g_reason.c_str();}
 void NativeAdapter_Report(const char* name,int available,const char* reason) {
     if(!name || !reason)return;

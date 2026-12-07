@@ -6,6 +6,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 
 ## Features
 
+- **Sub-Plugin Platform & Single-Header C SDK (`include/hoi4_plugin_sdk.h`)**: Loads external Windows x64 sub-plugins from `plugins\*.dll` over a stable versioned C ABI (`Hoi4HostApiV1`) with fault isolation, collision checks, `plugins.ini` toggling, and versioned service queries (`hoi4.camera.v1`, `hoi4.date.v1`).
 - **64-Bit Script Numerics (`variable64` & `Array64`)**: 64-bit scalar variable effects and journaled persistent arrays (`10` effects + `1` trigger) avoiding 32-bit overflow in script calculations.
 - **Custom Effect & Trigger Registration API**: C macros and registration interfaces for adding custom HOI4 script effects, boolean/value/variable triggers, and tooltips.
 - **Camera Height & Game Date Controls**: Script effects and console commands for smooth camera height / limit adjustment and in-game calendar manipulation.
@@ -20,6 +21,8 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 | `src/carrier/` | Loader DLL (`D3DCOMPILER_47.dll`) that dynamically proxies system `D3DCOMPILER_47.dll` (29 exports, no game-file renaming) and loads the plugin |
 | `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
 | `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
+| `include/` | Public single-header C SDK (`hoi4_plugin_sdk.h`, ABI v1) for external sub-plugins |
+| `examples/sample_plugin/` | Self-contained example sub-plugin registering commands, effects, and triggers |
 | `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
 | `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` (gitignored; included in release archives or built locally) |
 | `docs/` | User, modder, and C API interface documentation |
@@ -55,6 +58,7 @@ Compiled binaries are emitted to `build\Release\` (`D3DCOMPILER_47.dll`, `hoi4_m
 
 ## Interface Documentation
 
+- [Sub-Plugin Platform SDK](docs/subplugin-sdk.md) — Building, deploying, and managing external sub-plugins with `include/hoi4_plugin_sdk.h`
 - [Script Effects & Triggers](docs/script-effects-and-triggers.md) — `variable64`, `Array64`, camera effects, game date effects, and custom triggers for HOI4 mod scripts
 - [Console & Commands](docs/console-and-commands.md) — External debug console CLI usage and all in-game console commands
 - [Native Extension API](docs/native-extension-api.md) — C/C++ registration interfaces for adding new commands, effects, triggers, and version profiles

@@ -39,12 +39,14 @@ typedef struct EffectDef {
 
 int  Effect_RegistryReady(void);
 int  Effect_RegistryRegister(EffectDef* def);
+int  Effect_RegistryRegisterChecked(EffectDef* def);
 int  Effect_RegistryRegisterAll(EffectDef** defs, int count);
 int  Effect_RegistryRegisteredCount(void);
 unsigned int __fastcall Effect_ScopeAny(void* self);
 
 void* Effect_NewInstance(void* vt);
 void* Effect_BuildTooltip(void* self, void* out, void* ctx, const char* locKey);
+int   Effect_ParamFixed(void* self, void* ctx, long long* outFixed);
 float Effect_ParamFloat(void* self, void* ctx);
 void  Effect_SetParamFixed(void* self, double value);
 void  Effect_FlushPendingTooltip(void);

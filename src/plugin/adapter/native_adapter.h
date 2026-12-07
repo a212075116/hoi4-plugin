@@ -87,6 +87,9 @@ int NativeAdapter_RegisterScriptDiagnostic(void);
 
 int NativeAdapter_Initialize(void);
 int NativeAdapter_CameraWriteAllowed(void);
+const char* NativeAdapter_ImageSha256(void);
+int NativeAdapter_GroupReadyByName(const char* name);
+int NativeAdapter_IsMultiplayer(void);
 const char* NativeAdapter_Diagnostic(void);
 void NativeAdapter_Report(const char* capability, int available, const char* reason);
 void NativeAdapter_StartMonitor(void);
