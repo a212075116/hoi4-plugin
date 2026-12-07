@@ -19,6 +19,7 @@
 #include "../SDK_RVA/variable64/variable64.h"
 #include "../SDK_RVA/variable64/array64_api.h"
 #include "world_read.h"
+#include "builtin_extensions.h"
 #endif
 
 #define PH_NAME_MAX        64
@@ -403,13 +404,18 @@ static int IsValidCommandName(const char* s)
     return 1;
 }
 
+static int PluginIsActiveState(int state)
+{
+    return state == PLUGIN_STATE_LOADED || state == PLUGIN_STATE_BUILTIN;
+}
+
 static int IsPluginHandleValidLocked(Hoi4PluginHandle self, int allowLoading)
 {
     int idx;
     if (self == NULL) return -1;
     idx = self->index;
     if (idx < 0 || idx >= g_pluginCount || g_plugins[idx] != self) return -1;
-    if (self->state == PLUGIN_STATE_LOADED) return idx;
+    if (PluginIsActiveState(self->state)) return idx;
     if (allowLoading && self->state == PLUGIN_STATE_LOADING) return idx;
     return -1;
 }
@@ -574,7 +580,7 @@ static int TriggerNameExistsLocked(const char* name)
 static int PluginAllowedInCurrentSessionLocked(int pluginIndex, uint32_t regFlags, int isMp)
 {
     if (pluginIndex < 0 || pluginIndex >= g_pluginCount || g_plugins[pluginIndex] == NULL) return 0;
-    if (g_plugins[pluginIndex]->state != PLUGIN_STATE_LOADED) return 0;
+    if (!PluginIsActiveState(g_plugins[pluginIndex]->state)) return 0;
     if (isMp == 1) {
         if ((regFlags & HOI4_REG_FLAG_ALLOW_MP) == 0 && (g_plugins[pluginIndex]->flags & HOI4_PLUGIN_FLAG_MP_SAFE) == 0) {
             return 0;
@@ -605,7 +611,7 @@ static int DispatchCmdInternal(int slotIndex, int argc, const char* const* argv,
         pluginIndex = slot->pluginIndex;
         flags = slot->flags;
         if (pluginIndex >= 0 && pluginIndex < g_pluginCount && g_plugins[pluginIndex] != NULL) {
-            if (g_plugins[pluginIndex]->state == PLUGIN_STATE_LOADED) {
+            if (PluginIsActiveState(g_plugins[pluginIndex]->state)) {
                 if (!PluginAllowedInCurrentSessionLocked(pluginIndex, flags, isMp)) {
                     ReleaseSRWLockShared(&g_hostLock);
                     CopyStrSafe(replyBuf, replyCap, "Command disabled in multiplayer.");
@@ -718,7 +724,7 @@ static void DispatchEffExecCore(int slotIndex, void* self, void* scope,
             exec = slot->exec;
             userData = slot->userData;
         } else if (pluginIndex >= 0 && pluginIndex < g_pluginCount && g_plugins[pluginIndex] != NULL
-                   && g_plugins[pluginIndex]->state == PLUGIN_STATE_LOADED && isMp == 1) {
+                   && PluginIsActiveState(g_plugins[pluginIndex]->state) && isMp == 1) {
             if (InterlockedCompareExchange(&g_plugins[pluginIndex]->mpWarned, 1, 0) == 0) {
                 char idCopy[PH_NAME_MAX];
                 CopyStrSafe(idCopy, sizeof(idCopy), g_plugins[pluginIndex]->id);
@@ -916,7 +922,7 @@ static int DispatchTrgBool(int slotIndex, void* self, void* scope)
         HostTriggerSlot* slot = g_triggers[slotIndex];
         pluginIndex = slot->pluginIndex;
         if (pluginIndex >= 0 && pluginIndex < g_pluginCount && g_plugins[pluginIndex] != NULL
-            && g_plugins[pluginIndex]->state == PLUGIN_STATE_LOADED) {
+            && PluginIsActiveState(g_plugins[pluginIndex]->state)) {
             fn = slot->evalBool;
             userData = slot->userData;
         }
@@ -970,7 +976,7 @@ static long long DispatchTrgValue(int slotIndex, void* rawScope, unsigned int ma
         HostTriggerSlot* slot = g_triggers[slotIndex];
         pluginIndex = slot->pluginIndex;
         if (pluginIndex >= 0 && pluginIndex < g_pluginCount && g_plugins[pluginIndex] != NULL
-            && g_plugins[pluginIndex]->state == PLUGIN_STATE_LOADED) {
+            && PluginIsActiveState(g_plugins[pluginIndex]->state)) {
             fn = slot->evalValue;
             userData = slot->userData;
         }
@@ -1023,7 +1029,7 @@ static int DispatchTrgVar(int slotIndex, void* rawScope, unsigned int mask,
         HostTriggerSlot* slot = g_triggers[slotIndex];
         pluginIndex = slot->pluginIndex;
         if (pluginIndex >= 0 && pluginIndex < g_pluginCount && g_plugins[pluginIndex] != NULL
-            && g_plugins[pluginIndex]->state == PLUGIN_STATE_LOADED) {
+            && PluginIsActiveState(g_plugins[pluginIndex]->state)) {
             fn = slot->evalVar;
             userData = slot->userData;
         }
@@ -2092,9 +2098,87 @@ static int HasDuplicatePluginIdLocked(int skipIdx, const char* id)
     int i;
     for (i = 0; i < g_pluginCount; ++i) {
         if (i == skipIdx || g_plugins[i] == NULL) continue;
-        if (g_plugins[i]->state == PLUGIN_STATE_LOADED && strcmp(g_plugins[i]->id, id) == 0) return 1;
+        if (PluginIsActiveState(g_plugins[i]->state) && strcmp(g_plugins[i]->id, id) == 0) return 1;
     }
     return 0;
+}
+
+int PluginHost_RegisterBuiltin(const char* label, Hoi4SubPluginInitFn initFn)
+{
+    struct Hoi4PluginOpaque* p;
+    int pluginIdx;
+    Hoi4PluginManifest manifest;
+    Hoi4Status st = HOI4_ERR_INTERNAL;
+    DWORD excCode = 0;
+    int hadException = 0;
+
+    if (label == NULL || initFn == NULL) return 0;
+
+    AcquireSRWLockExclusive(&g_hostLock);
+    if (g_pluginCount >= PLUGIN_HOST_MAX_PLUGINS) {
+        ReleaseSRWLockExclusive(&g_hostLock);
+        return 0;
+    }
+    p = (struct Hoi4PluginOpaque*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct Hoi4PluginOpaque));
+    if (p == NULL) {
+        ReleaseSRWLockExclusive(&g_hostLock);
+        return 0;
+    }
+    pluginIdx = g_pluginCount++;
+    g_plugins[pluginIdx] = p;
+    p->index = pluginIdx;
+    p->state = PLUGIN_STATE_LOADING;
+    CopyStrSafe(p->fileName, sizeof(p->fileName), label);
+    ReleaseSRWLockExclusive(&g_hostLock);
+
+    memset(&manifest, 0, sizeof(manifest));
+    manifest.struct_size = sizeof(manifest);
+    __try {
+        st = initFn(&g_hostApi, p, &manifest);
+    } __except (excCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        hadException = 1;
+    }
+    if (hadException) {
+        AcquireSRWLockExclusive(&g_hostLock);
+        RollbackPluginSlotsLocked(pluginIdx);
+        ReleaseSRWLockExclusive(&g_hostLock);
+        MarkPluginFaulted(pluginIdx, excCode, "BUILTIN_INIT");
+        return 0;
+    }
+    if (st != HOI4_OK || manifest.struct_size != sizeof(Hoi4PluginManifest) || !IsValidIdentifier(manifest.id, 32)) {
+        AcquireSRWLockExclusive(&g_hostLock);
+        RollbackPluginSlotsLocked(pluginIdx);
+        p->state = PLUGIN_STATE_DISABLED;
+        CopyStrSafe(p->reason, sizeof(p->reason), st == HOI4_ERR_UNAVAILABLE ? "CAPABILITY_UNAVAILABLE" : "BUILTIN_INIT_SKIPPED");
+        ReleaseSRWLockExclusive(&g_hostLock);
+        HostLog("[platform] builtin %s skipped status=%d", label, (int)st);
+        return 0;
+    }
+
+    AcquireSRWLockExclusive(&g_hostLock);
+    if (HasDuplicatePluginIdLocked(pluginIdx, manifest.id)) {
+        RollbackPluginSlotsLocked(pluginIdx);
+        p->state = PLUGIN_STATE_REJECTED;
+        CopyStrSafe(p->reason, sizeof(p->reason), "DUPLICATE_PLUGIN_ID");
+        ReleaseSRWLockExclusive(&g_hostLock);
+        return 0;
+    }
+    p->state = PLUGIN_STATE_BUILTIN;
+    CopyStrSafe(p->id, sizeof(p->id), manifest.id);
+    CopyStrSafe(p->name, sizeof(p->name), (manifest.name != NULL && manifest.name[0] != 0) ? manifest.name : manifest.id);
+    CopyStrSafe(p->version, sizeof(p->version), (manifest.version != NULL && manifest.version[0] != 0) ? manifest.version : HOI4_PLUGIN_VER_STR);
+    CopyStrSafe(p->author, sizeof(p->author), manifest.author != NULL ? manifest.author : "hoi4-plugin");
+    CopyStrSafe(p->reason, sizeof(p->reason), "BUILTIN");
+    p->flags = manifest.flags;
+    p->userData = manifest.user_data;
+    p->onEffectsReady = manifest.on_effects_ready;
+    p->onTriggersReady = manifest.on_triggers_ready;
+    p->onConsoleReady = manifest.on_console_ready;
+    p->onGameReady = manifest.on_game_ready;
+    p->onShutdown = manifest.on_shutdown;
+    ReleaseSRWLockExclusive(&g_hostLock);
+    HostLog("[platform] builtin ready id=%s ver=%s", p->id, p->version);
+    return 1;
 }
 
 static int AlreadySeenFileLocked(const char* baseName)
@@ -2362,6 +2446,7 @@ void PluginHost_Initialize(void)
     wchar_t dirB[PH_PATH_MAX];
     wchar_t* slash;
     DWORD n;
+    int builtinCount = 0;
     int loaded = 0;
     int failed = 0;
     int i;
@@ -2377,6 +2462,9 @@ void PluginHost_Initialize(void)
     ReleaseSRWLockExclusive(&g_hostLock);
 
     RefreshHostIdentity();
+#ifndef HOI4_PLUGIN_HOST_TEST_MODE
+    BuiltinExtensions_RegisterAll();
+#endif
 
     dirA[0] = 0;
     dirB[0] = 0;
@@ -2401,19 +2489,20 @@ void PluginHost_Initialize(void)
     AcquireSRWLockShared(&g_hostLock);
     for (i = 0; i < g_pluginCount; ++i) {
         if (g_plugins[i] == NULL) continue;
-        if (g_plugins[i]->state == PLUGIN_STATE_LOADED) ++loaded;
+        if (g_plugins[i]->state == PLUGIN_STATE_BUILTIN) ++builtinCount;
+        else if (g_plugins[i]->state == PLUGIN_STATE_LOADED) ++loaded;
         else if (g_plugins[i]->state == PLUGIN_STATE_REJECTED || g_plugins[i]->state == PLUGIN_STATE_FAULTED) ++failed;
     }
     ReleaseSRWLockShared(&g_hostLock);
 
     if (loaded == 0 && failed == 0) {
-        CopyStrSafe(summary, sizeof(summary), "READY_NO_PLUGINS");
+        _snprintf_s(summary, sizeof(summary), _TRUNCATE, "READY_BUILTIN_%d_EXTERNAL_0", builtinCount);
     } else {
-        _snprintf_s(summary, sizeof(summary), _TRUNCATE, "LOADED_%d_FAILED_%d", loaded, failed);
+        _snprintf_s(summary, sizeof(summary), _TRUNCATE, "BUILTIN_%d_LOADED_%d_FAILED_%d", builtinCount, loaded, failed);
     }
     HostReport("platform.subplugins", 1, summary);
-    HostLog("[platform] init complete: discovered=%d loaded=%d failed=%d dir=%s",
-        g_pluginCount, loaded, failed, g_pluginsDirUtf8);
+    HostLog("[platform] init complete: discovered=%d builtin=%d loaded=%d failed=%d dir=%s",
+        g_pluginCount, builtinCount, loaded, failed, g_pluginsDirUtf8);
 }
 
 static void InvokeLifecycleCallback(int pluginIdx, void (HOI4_CALL *cb)(Hoi4PluginHandle, void*), void* userData, const char* tag)
@@ -2456,7 +2545,7 @@ int PluginHost_RegisterEffectsStep(void)
         void (HOI4_CALL *cb)(Hoi4PluginHandle, void*) = NULL;
         void* ud = NULL;
         AcquireSRWLockShared(&g_hostLock);
-        if (i < g_pluginCount && g_plugins[i] != NULL && g_plugins[i]->state == PLUGIN_STATE_LOADED) {
+        if (i < g_pluginCount && g_plugins[i] != NULL && PluginIsActiveState(g_plugins[i]->state)) {
             cb = g_plugins[i]->onEffectsReady;
             ud = g_plugins[i]->userData;
         }
@@ -2532,7 +2621,7 @@ int PluginHost_RegisterTriggersStep(void)
         void (HOI4_CALL *cb)(Hoi4PluginHandle, void*) = NULL;
         void* ud = NULL;
         AcquireSRWLockShared(&g_hostLock);
-        if (i < g_pluginCount && g_plugins[i] != NULL && g_plugins[i]->state == PLUGIN_STATE_LOADED) {
+        if (i < g_pluginCount && g_plugins[i] != NULL && PluginIsActiveState(g_plugins[i]->state)) {
             cb = g_plugins[i]->onTriggersReady;
             ud = g_plugins[i]->userData;
         }
@@ -2550,6 +2639,7 @@ int PluginHost_RegisterTriggersStep(void)
 static const char* StateLabel(int state)
 {
     switch (state) {
+        case PLUGIN_STATE_BUILTIN:  return "BUILTIN";
         case PLUGIN_STATE_LOADED:   return "OK";
         case PLUGIN_STATE_DISABLED: return "DISABLED";
         case PLUGIN_STATE_REJECTED: return "REJECTED";
@@ -2561,7 +2651,7 @@ static const char* StateLabel(int state)
 static void FormatPluginsOutput(const char* arg, char* out, size_t outCap)
 {
     int i;
-    int loaded = 0, disabled = 0, failed = 0;
+    int builtinCount = 0, loaded = 0, disabled = 0, failed = 0;
     size_t pos = 0;
     int wrote;
 
@@ -2596,13 +2686,14 @@ static void FormatPluginsOutput(const char* arg, char* out, size_t outCap)
 
     for (i = 0; i < g_pluginCount; ++i) {
         if (g_plugins[i] == NULL) continue;
-        if (g_plugins[i]->state == PLUGIN_STATE_LOADED) ++loaded;
+        if (g_plugins[i]->state == PLUGIN_STATE_BUILTIN) ++builtinCount;
+        else if (g_plugins[i]->state == PLUGIN_STATE_LOADED) ++loaded;
         else if (g_plugins[i]->state == PLUGIN_STATE_DISABLED) ++disabled;
         else ++failed;
     }
     wrote = _snprintf_s(out, outCap, _TRUNCATE,
-        "plugins: api=v%u cap=%d loaded=%d disabled=%d failed=%d",
-        HOI4_PLUGIN_API_VERSION, PLUGIN_HOST_MAX_EFFECTS, loaded, disabled, failed);
+        "plugins: api=v%u cap=%d builtin=%d loaded=%d disabled=%d failed=%d",
+        HOI4_PLUGIN_API_VERSION, PLUGIN_HOST_MAX_EFFECTS, builtinCount, loaded, disabled, failed);
     if (wrote > 0) pos = (size_t)wrote;
     for (i = 0; i < g_pluginCount && pos + 8 < outCap; ++i) {
         struct Hoi4PluginOpaque* p = g_plugins[i];
@@ -2766,7 +2857,7 @@ int PluginHost_RegisterConsole(void)
         void (HOI4_CALL *cb)(Hoi4PluginHandle, void*) = NULL;
         void* ud = NULL;
         AcquireSRWLockShared(&g_hostLock);
-        if (i < g_pluginCount && g_plugins[i] != NULL && g_plugins[i]->state == PLUGIN_STATE_LOADED) {
+        if (i < g_pluginCount && g_plugins[i] != NULL && PluginIsActiveState(g_plugins[i]->state)) {
             cb = g_plugins[i]->onConsoleReady;
             ud = g_plugins[i]->userData;
         }
@@ -2798,7 +2889,7 @@ void PluginHost_NotifyGameReady(void)
         void (HOI4_CALL *cb)(Hoi4PluginHandle, void*) = NULL;
         void* ud = NULL;
         AcquireSRWLockShared(&g_hostLock);
-        if (i < g_pluginCount && g_plugins[i] != NULL && g_plugins[i]->state == PLUGIN_STATE_LOADED) {
+        if (i < g_pluginCount && g_plugins[i] != NULL && PluginIsActiveState(g_plugins[i]->state)) {
             cb = g_plugins[i]->onGameReady;
             ud = g_plugins[i]->userData;
         }
@@ -2812,7 +2903,7 @@ int PluginHost_LoadedCount(void)
     int i, n = 0;
     AcquireSRWLockShared(&g_hostLock);
     for (i = 0; i < g_pluginCount; ++i) {
-        if (g_plugins[i] != NULL && g_plugins[i]->state == PLUGIN_STATE_LOADED) ++n;
+        if (g_plugins[i] != NULL && PluginIsActiveState(g_plugins[i]->state)) ++n;
     }
     ReleaseSRWLockShared(&g_hostLock);
     return n;

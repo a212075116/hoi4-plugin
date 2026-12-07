@@ -16,7 +16,16 @@ All scalar 64-bit effects use the standard HOI4 `var = <name> value = <expr>` bl
 | `round_variable64` | Rounds a 64-bit variable to the nearest integer |
 | `clamp_variable64` | Raises a 64-bit variable to `value` if it is below `value` |
 | `clamp_variable64_max` | Lowers a 64-bit variable to `value` if it is above `value` |
+| `sqrt_variable64` | Replaces a 64-bit (or vanilla) variable with its square root (negative clamped to `0`) |
+| `pow_variable64` | Raises a 64-bit (or vanilla) variable to the power of `value` |
+| `abs_variable64` | Replaces a 64-bit (or vanilla) variable with its absolute value |
 | `log_variable64` | Logs the full-precision 64-bit value of a variable |
+
+### 32-Bit / 64-Bit Interoperability
+- Vanilla `add_to_variable`, `subtract_from_variable`, `multiply_variable`, `divide_variable`, and `clamp_variable` transparently read 64-bit targets/operands and automatically promote overflowing 32-bit results to persistent 64-bit storage.
+- Vanilla `set_variable = { var = dst value = src64 }` preserves full fractional precision inside the 32-bit range and promotes `dst` to persistent 64-bit when `src64` exceeds 32-bit bounds. Setting `dst` back to a plain 32-bit value restores vanilla representation.
+- All `*_variable64` effects read vanilla 32-bit variables cleanly without precision loss.
+- **Known vanilla boundaries**: Vanilla `check_variable`, `round_variable`, and `modulo_variable` are not hooked; use `plugin_check_variable64`, `round_variable64`, and `modulo_variable64` for 64-bit variables.
 
 ### Example
 
@@ -66,7 +75,11 @@ if = {
 | `set_array_element_native` | Effect | Writes element `<name>^<index>` in native precision mode |
 | `recover_array64` | Effect | Explicitly recovers an `Array64` from its paired journal sidecar if needed |
 | `log_array64` | Effect | Logs element `<name>^<index>` (or array diagnostics) |
+| `sort_array64` | Effect | Sorts an `Array64` in place (`value >= 0` ascending, `value < 0` descending) |
+| `sum_array64` | Effect | Sums all elements of an `Array64` and stores the 64-bit total into `<name>_sum` |
 | `check_array64` | Trigger | Compares `<name>^<index>` or `<name>^num` against `value`; returns `false` on missing/invalid arrays |
+| `check_array64_sum` | Trigger | Compares the sum of all elements in an `Array64` against `value` (`compare = ...`) |
+| `check_array64_max` | Trigger | Compares the maximum element in an `Array64` against `value` (`compare = ...`) |
 
 ### Example
 
@@ -136,3 +149,6 @@ add_time_for_days = 7
 | `plugin_value_half` | Value | Fixed-point value comparison trigger returning `0.5` |
 | `plugin_check_variable64` | Variable | Scoped 64-bit variable comparison trigger |
 | `hoi4_plugin_host_ready` | Boolean | Always evaluates to `true` when the `hoi4-plugin` host platform is active |
+| `game_is_paused` | Boolean | Evaluates to `true` when the game simulation is currently paused |
+| `country_military_factories` | Value | Compares the current player country's total military factories |
+| `country_political_power` | Value | Compares the current player country's current political power |

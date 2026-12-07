@@ -64,6 +64,19 @@ static void Var64_ClearDebt(Var64DebtRecord* rec)
     rec->debtFrac = 0;
 }
 
+static void Var64_ResetDebtInContainer(void* container, const char* name)
+{
+    int i;
+    if (container == NULL || name == NULL || g_var64DebtCapacity == 0) return;
+    for (i = 0; i < g_var64DebtCapacity; ++i) {
+        if (g_var64Debts[i].active && g_var64Debts[i].container == container
+            && strcmp(g_var64Debts[i].name, name) == 0) {
+            Var64_ClearDebt(&g_var64Debts[i]);
+            return;
+        }
+    }
+}
+
 static void Var64_ResetDebtForSet(void* self, void* ctx, const char* name)
 {
     Var64_ClearDebt(Var64_FindDebt(self, ctx, name));

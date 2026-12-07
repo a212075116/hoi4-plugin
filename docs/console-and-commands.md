@@ -72,8 +72,10 @@ All commands below are registered into the standard HOI4 console (and accessible
 | Command | Alias | Arguments | Description |
 |---|---|---|---|
 | `debugconsole` | — | *(none)* | Launch the external `hoi4_debug_console.exe` window |
-| `plugins` | — | `[id]` | List loaded external sub-plugins (4096-slot platform) or inspect one by ID/filename |
-| `prof` | — | `[reset]` | Show live game frame timing and sub-plugin hotspot profiler stats, or reset counters |
+| `plugins` | — | `[id]` | List built-in extensions and loaded external sub-plugins (4096-slot platform), or inspect one by ID |
+| `prof` | — | `[reset]` | Show live game frame timing and hotspot profiler stats, or reset counters |
+| `world_inspect` | `winspect` | `[TAG]` | Print live world summary and economic/military metrics for the player or any country TAG |
+| `math64_info` | — | *(none)* | Print built-in 64-bit math/array extension status and completed operation count |
 | `plugin_script_bindings` | — | *(none)* | Report validation status of the script registration subsystem |
 | `achievementcompat` | `achcompat` | *(none)* | Print achievement compatibility status and completion counters |
 | `achievementstatus` | `achstatus` | *(none)* | Read current achievement eligibility state (read-only) |

@@ -18,10 +18,12 @@ enum {
     PLUGIN_STATE_LOADED   = 2,
     PLUGIN_STATE_DISABLED = 3,
     PLUGIN_STATE_REJECTED = 4,
-    PLUGIN_STATE_FAULTED  = 5
+    PLUGIN_STATE_FAULTED  = 5,
+    PLUGIN_STATE_BUILTIN  = 6
 };
 
 void PluginHost_Initialize(void);
+int  PluginHost_RegisterBuiltin(const char* label, Hoi4SubPluginInitFn initFn);
 int  PluginHost_RegisterEffectsStep(void);
 int  PluginHost_RegisterTriggersStep(void);
 int  PluginHost_RegisterConsole(void);

@@ -22,7 +22,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 | `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
 | `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
 | `include/` | Public single-header C SDK (`hoi4_plugin_sdk.h`, ABI v1) for external sub-plugins |
-| `examples/` | Self-contained example sub-plugins (`sample_plugin`, `math64_plugin`, `world_inspector_plugin`) |
+| `examples/sample_plugin/` | Minimal self-contained external sub-plugin template (`sample_plugin.dll`) |
 | `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
 | `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` (gitignored; included in release archives or built locally) |
 | `docs/` | User, modder, and C API interface documentation |

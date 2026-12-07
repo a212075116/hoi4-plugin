@@ -231,6 +231,8 @@ static void* __fastcall Var64_ClampHighVariable64Factory(void)
     return Var64_MarkedFactory(VAR64_MARK_CLH);
 }
 
+static int Var64_ReadStoredOperandAt(void* self, void* ctx, unsigned int offset, long long* out);
+
 static int Var64_ResolveGameVariableEx(void* self, void* ctx, long long* outValue,
                                        unsigned char** outAddr, char* nameBuf,
                                        unsigned int nameBufSize, int keepFraction)
@@ -251,9 +253,11 @@ static int Var64_ResolveGameVariableEx(void* self, void* ctx, long long* outValu
 
     if (outValue != NULL) {
         *outValue = 0;
-        if (NativeAdapter_RegistryReady() && ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) {
-            ((Var64GetParamFn)(img + NativeAdapter_RegistryRva(NS_PARAM_GET)))((void*)(p + VAR64_PARAM_SECOND), outValue, ctx, 0,
-                                                           (void*)(long long)keepFraction);
+        if (!Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, outValue)) {
+            if (NativeAdapter_RegistryReady() && ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) {
+                ((Var64GetParamFn)(img + NativeAdapter_RegistryRva(NS_PARAM_GET)))((void*)(p + VAR64_PARAM_SECOND), outValue, ctx, 0,
+                                                               (void*)(long long)keepFraction);
+            }
         }
     }
     if (outAddr != NULL) {
@@ -356,7 +360,9 @@ static unsigned char* Var64_ResolveAddressByName(void* self, void* ctx, const ch
 
 static int Var64_IsStored64(void* self, void* ctx, const char* name);
 static void Var64_ResetDebtForSet(void* self, void* ctx, const char* name);
+static void Var64_ResetDebtInContainer(void* container, const char* name);
 static int Var64_ReadParamValue(void* self, void* ctx, unsigned int valueOff, unsigned int flagOff, long long* out);
+static long long Var64_ReadTrueRaw(void* self, void* ctx, const char* name, unsigned char* addr);
 #include "variable64_text_format.h"
 
 static int Var64_ResolveGameVariable(void* self, void* ctx, long long* outValue,
@@ -464,9 +470,10 @@ static long long __fastcall Var64_DoAddToVariable64(void* self, void* ctx)
         Plugin_Log("[var64] add_to_variable64 failed to resolve");
         return 0;
     }
-    before = Var64_LoadSplit64(self, ctx, name, addr, NULL, NULL);
-    after = before + delta;
+    before = Var64_ReadTrueRaw(self, ctx, name, addr);
+    if (!Var64_CalculateRaw(before, delta, VAR64_OP_ADD, &after)) after = before;
     Var64_StoreSplit64(self, ctx, name, addr, after);
+    Var64_ResetDebtForSet(self, ctx, name);
     Var64_RememberSixtyFourBitNameSrc(name, 2);
     {
         char b[48];
@@ -557,7 +564,7 @@ static long long __fastcall Var64_DoModuloVariable64(void* self, void* ctx)
         Plugin_Log("[var64] modulo_variable64 failed to resolve");
         return 0;
     }
-    currentRaw = Var64_LoadSplit64(self, ctx, name, addr, NULL, NULL);
+    currentRaw = Var64_ReadTrueRaw(self, ctx, name, addr);
     vInt = currentRaw / VAR64_FRAC_SCALE;
     mInt = modulusRaw / VAR64_FRAC_SCALE;
     Var64_FormatPartsToText(vInt, 0, shownA, sizeof(shownA));
@@ -568,6 +575,7 @@ static long long __fastcall Var64_DoModuloVariable64(void* self, void* ctx)
     }
     vInt = vInt % mInt;
     Var64_StoreSplit64(self, ctx, name, addr, vInt * VAR64_FRAC_SCALE);
+    Var64_ResetDebtForSet(self, ctx, name);
     Var64_RememberSixtyFourBitNameSrc(name, 3);
     Plugin_Log("[var64] modulo_variable64 %s: %s mod %s = %lld", name, shownA, shownB, vInt);
     return vInt * VAR64_FRAC_SCALE;
@@ -585,12 +593,13 @@ static long long __fastcall Var64_DoRoundVariable64(void* self, void* ctx)
         Plugin_Log("[var64] round_variable64 failed to resolve");
         return 0;
     }
-    currentRaw = Var64_LoadSplit64(self, ctx, name, addr, NULL, NULL);
+    currentRaw = Var64_ReadTrueRaw(self, ctx, name, addr);
     vInt = currentRaw / VAR64_FRAC_SCALE;
     vFrac = currentRaw % VAR64_FRAC_SCALE;
     if (vFrac >= 50000) ++vInt;
     else if (vFrac <= -50000) --vInt;
     Var64_StoreSplit64(self, ctx, name, addr, vInt * VAR64_FRAC_SCALE);
+    Var64_ResetDebtForSet(self, ctx, name);
     Var64_RememberSixtyFourBitNameSrc(name, 4);
     Plugin_Log("[var64] round_variable64 %s = %lld", name, vInt);
     return vInt * VAR64_FRAC_SCALE;
@@ -609,7 +618,7 @@ static long long Var64_ApplyClamp(void* self, void* ctx, int isUpper)
         Plugin_Log("[var64] clamp failed to resolve");
         return 0;
     }
-    currentRaw = Var64_LoadSplit64(self, ctx, name, addr, NULL, NULL);
+    currentRaw = Var64_ReadTrueRaw(self, ctx, name, addr);
     result = currentRaw;
     if (isUpper) {
         if (result > boundRaw) result = boundRaw;
@@ -617,6 +626,8 @@ static long long Var64_ApplyClamp(void* self, void* ctx, int isUpper)
         if (result < boundRaw) result = boundRaw;
     }
     Var64_StoreSplit64(self, ctx, name, addr, result);
+    Var64_ResetDebtForSet(self, ctx, name);
+    Var64_RememberSixtyFourBitNameSrc(name, 5);
     Var64_FormatPartsToText(result / VAR64_FRAC_SCALE, result % VAR64_FRAC_SCALE, shown, sizeof(shown));
     Plugin_Log("[var64] clamp%s %s = %s", isUpper ? "-max" : "-min", name, shown);
     return result;
@@ -757,6 +768,7 @@ int Var64_WriteContainerRaw(void* container, const char* name, long long rawValu
     if (!as_native_put(container, name, (long long)lo * VAR64_SLOT_SCALE)) return 0;
     if (!as_native_put(container, hiName, (long long)hi * VAR64_SLOT_SCALE)) return 0;
     if (!as_native_put(container, fracName, (vFrac + VAR64_FRAC_BIAS) * VAR64_SLOT_SCALE)) return 0;
+    Var64_ResetDebtInContainer(container, name);
     Var64_RememberSixtyFourBitNameSrc(name, 7);
     return 1;
 }
@@ -835,7 +847,6 @@ static void Var64_WriteTrueRaw(void* self, void* ctx, const char* name,
                               unsigned char* addr, long long trueRaw)
 {
     long long vInt;
-    long long vFrac;
     Var64DebtRecord* d;
 
     if (addr == NULL) return;
@@ -845,6 +856,7 @@ static void Var64_WriteTrueRaw(void* self, void* ctx, const char* name,
     if (Var64_IsStored64(self, ctx, name)) {
         if (self != NULL && ctx != NULL) {
             Var64_StoreSplit64(self, ctx, name, addr, trueRaw);
+            Var64_ResetDebtForSet(self, ctx, name);
         } else {
             *(long long*)addr = trueRaw;
         }
@@ -852,39 +864,23 @@ static void Var64_WriteTrueRaw(void* self, void* ctx, const char* name,
     }
 
     vInt = trueRaw / VAR64_FRAC_SCALE;
-    vFrac = trueRaw % VAR64_FRAC_SCALE;
-
+    d = Var64_FindDebt(self, ctx, name);
     if (vInt >= VAR64_INT32_MIN && vInt <= VAR64_INT32_MAX) {
-        d = Var64_FindDebt(self, ctx, name);
         if (d != NULL) {
             Var64_ClearDebt(d);
-            Plugin_Log("[var64] debt %s fully repaid, back in 32-bit range", name);
+            Plugin_Log("[var64] debt %s cleared, stored in native 32-bit slot", name);
         }
-        if (self != NULL && ctx != NULL) {
-            Var64_StoreSplit64(self, ctx, name, addr, trueRaw);
-            Var64_RememberSixtyFourBitNameSrc(name, 6);
-        } else {
-            *(long long*)addr = trueRaw;
-        }
+        *(long long*)addr = trueRaw;
         return;
     }
 
-    {
-        long long lockInt = (vInt > 0) ? VAR64_INT32_MAX : VAR64_INT32_MIN;
-        long long lockFrac = (vInt > 0) ? 99999 : 0;
-        long long lockedRaw = lockInt * VAR64_FRAC_SCALE + lockFrac;
-        if (vInt < 0) lockedRaw += 1;
-
-        d = Var64_FindDebt(self, ctx, name);
-        if (d == NULL) d = Var64_NewDebt(self, ctx, name);
-        if (d == NULL) return;
-        d->debtInt = trueRaw / VAR64_FRAC_SCALE - (lockedRaw / VAR64_FRAC_SCALE);
-        d->debtFrac = trueRaw % VAR64_FRAC_SCALE - (lockedRaw % VAR64_FRAC_SCALE);
-        Var64_NormalizeFraction(&d->debtInt, &d->debtFrac);
-        *(long long*)addr = lockedRaw;
-        Plugin_Log("[var64] %s locked at %lld, owed %lld.%05lld", name,
-                   lockedRaw / VAR64_FRAC_SCALE,
-                   d->debtInt, d->debtFrac < 0 ? -d->debtFrac : d->debtFrac);
+    if (d != NULL) Var64_ClearDebt(d);
+    if (self != NULL && ctx != NULL) {
+        Var64_StoreSplit64(self, ctx, name, addr, trueRaw);
+        Var64_RememberSixtyFourBitNameSrc(name, 6);
+        Plugin_Log("[var64] %s auto-promoted to persistent 64-bit (int=%lld)", name, vInt);
+    } else {
+        *(long long*)addr = trueRaw;
     }
 }
 
@@ -893,14 +889,38 @@ static int Var64_TryDebtArithmetic(void* self, void* ctx, int op, const char* op
     unsigned char* img = Var64_Image();
     char name[40], operandName[40], shown[48];
     unsigned char* addr;
-    long long operandRaw = 0, currentRaw, result;
+    long long operandRaw = 0, currentRaw = 0, result = 0;
     int namedOperand;
     int storedOperand;
+    int targetIs64;
+    int hasDebt;
+
     if (img == NULL || self == NULL || ctx == NULL) return 0;
     if (!Var64_ReadNameOnly(self, name, sizeof(name))) return 0;
+    targetIs64 = Var64_IsStored64(self, ctx, name);
+    hasDebt = Var64_FindDebt(self, ctx, name) != NULL;
     namedOperand = Var64_ReadOperandName(self, operandName, sizeof(operandName));
     storedOperand = namedOperand && Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &operandRaw);
-    if (!Var64_IsStored64(self, ctx, name) && Var64_FindDebt(self, ctx, name) == NULL && !storedOperand) return 0;
+
+    if (!targetIs64 && !hasDebt && !storedOperand) {
+        void* container = Var64_Container(self, ctx);
+        long long resInt;
+        if (container == NULL) return 0;
+        if (!Var64_LookupInScope(container, name, &currentRaw)) return 0;
+        if (!Var64_ReadOperandLiteral(self, &operandRaw)) {
+            if (!Var64_ReadParamValue(self, ctx, VAR64_PARAM_SECOND, VAR64_PARAM_SECOND + 8u, &operandRaw)) return 0;
+        }
+        if (!Var64_CalculateRaw(currentRaw, operandRaw, op, &result)) return 0;
+        resInt = result / VAR64_FRAC_SCALE;
+        if (resInt >= VAR64_INT32_MIN && resInt <= VAR64_INT32_MAX) return 0;
+        addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL);
+        if (addr == NULL) return 0;
+        Var64_WriteTrueRaw(self, ctx, name, addr, result);
+        Var64_FormatPartsToText(result / VAR64_FRAC_SCALE, result % VAR64_FRAC_SCALE, shown, sizeof(shown));
+        Plugin_Log("[var64] %s %s overflow-promoted = %s", opName, name, shown);
+        return 1;
+    }
+
     if (!storedOperand && !Var64_ReadOperandLiteral(self, &operandRaw)) {
         if (!Var64_ResolveGameVariableEx(self, ctx, &operandRaw, NULL, operandName, sizeof(operandName), 0)) return 1;
     }
@@ -1084,20 +1104,23 @@ static long long __fastcall Var64_ClampDetour(void* self, void* ctx)
     long long maxRaw = 0;
     int haveMin;
     int haveMax;
+    int minIs64 = 0;
+    int maxIs64 = 0;
     char shown[48];
 
     if (img == NULL || self == NULL || ctx == NULL) goto vanilla;
     if (!Var64_ReadNameOnly(self, name, sizeof(name))) goto vanilla;
-    if (!Var64_IsStored64(self, ctx, name) && Var64_FindDebt(self, ctx, name) == NULL) goto vanilla;
-
-    addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((void*)((unsigned char*)self + VAR64_SUBOBJ_OFF), ctx, NULL);
-    if (addr == NULL) goto vanilla;
 
     haveMin = Var64_ReadParamValue(self, ctx, VAR64_PARAM_SECOND, 304u, &minRaw);
     haveMax = Var64_ReadParamValue(self, ctx, 504u, 512u, &maxRaw);
+    if (haveMin) minIs64 = Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &minRaw);
+    if (haveMax) maxIs64 = Var64_ReadStoredOperandAt(self, ctx, 504u, &maxRaw);
 
-    if (haveMin) Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &minRaw);
-    if (haveMax) Var64_ReadStoredOperandAt(self, ctx, 504u, &maxRaw);
+    if (!Var64_IsStored64(self, ctx, name) && Var64_FindDebt(self, ctx, name) == NULL
+        && !minIs64 && !maxIs64) goto vanilla;
+
+    addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((void*)((unsigned char*)self + VAR64_SUBOBJ_OFF), ctx, NULL);
+    if (addr == NULL) goto vanilla;
 
     curRaw = Var64_ReadTrueRaw(self, ctx, name, addr);
     if (haveMax && curRaw > maxRaw) curRaw = maxRaw;
@@ -1120,6 +1143,7 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
     char previousName[40];
     int was64;
     int haveName;
+    long long rhs64 = 0;
 
     if (self != NULL && ConsoleCmd_IsReadable((unsigned char*)self + VAR64_MARK_OFF, 7)) {
         mark = *(unsigned int*)((unsigned char*)self + VAR64_MARK_OFF);
@@ -1134,6 +1158,27 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
     if (g_var64OrigGameSetExec == NULL) return 0;
     haveName = Var64_ReadNameOnly(self, previousName, sizeof(previousName));
     was64 = haveName && Var64_IsStored64(self, ctx, previousName);
+    if (haveName && Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &rhs64)) {
+        unsigned char* img = Var64_Image();
+        unsigned char* addr = (img != NULL && ConsoleCmd_IsReadable(img + RVA_VAR_LOOKUP, 16))
+            ? ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL)
+            : NULL;
+        if (addr != NULL && ConsoleCmd_IsReadable(addr, 8)) {
+            long long vInt = rhs64 / VAR64_FRAC_SCALE;
+            if (vInt >= VAR64_INT32_MIN && vInt <= VAR64_INT32_MAX) {
+                *(long long*)addr = rhs64;
+                if (was64) Var64_ClearHighPartAfterVanillaSet(self, ctx);
+                Var64_ResetDebtForSet(self, ctx, previousName);
+                Plugin_Log("[var64] vanilla set %s copied 64-bit operand in 32-bit range", previousName);
+            } else {
+                Var64_StoreSplit64(self, ctx, previousName, addr, rhs64);
+                Var64_ResetDebtForSet(self, ctx, previousName);
+                Var64_RememberSixtyFourBitNameSrc(previousName, 1);
+                Plugin_Log("[var64] vanilla set %s promoted from 64-bit operand", previousName);
+            }
+            return 0;
+        }
+    }
     result = g_var64OrigGameSetExec(self, ctx);
     if (was64) Var64_ClearHighPartAfterVanillaSet(self, ctx);
     if (haveName) Var64_ResetDebtForSet(self, ctx, previousName);

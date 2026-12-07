@@ -22,7 +22,7 @@
 | `src/plugin/` | 主插件 DLL（`hoi4_mod_plugin.dll`）与各 C/C++ 功能模块 |
 | `src/debug_console/` | 独立进程外部调试控制台（`hoi4_debug_console.exe`） |
 | `include/` | 面向外部子插件的单头文件公开 C SDK（`hoi4_plugin_sdk.h`，ABI v1） |
-| `examples/` | 3 个独立编译的官方示例子插件（`sample_plugin`、`math64_plugin`、`world_inspector_plugin`） |
+| `examples/sample_plugin/` | 供第三方参考的最小外部子插件模板（`sample_plugin.dll`；64 位数学与世界状态查询已默认内置于主插件） |
 | `bindings/` | 按游戏版本 SHA-256 命名的配置资料（`.profile`、`.registry`、`.symbols`） |
 | `dist/` | 预编译即用版 `Release\|x64` 静态运行库（`/MT`）产物（`D3DCOMPILER_47.dll`、`hoi4_mod_plugin.dll`、`hoi4_debug_console.exe`）与 `bindings/`（不纳入 Git，可直接用于发布或部署） |
 | `docs/` | 面向玩家、Mod 作者与 C/C++ 扩展开发者的接口文档 |

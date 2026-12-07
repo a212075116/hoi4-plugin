@@ -34,20 +34,14 @@ Use the built-in in-game (or external debug console) commands:
 
 ---
 
-## 2. Official Example Sub-Plugins
+## 2. Official Example Sub-Plugin
 
-Three self-contained reference projects live under `examples/` (prebuilt DLLs are staged in `dist/examples/`):
+A minimal self-contained reference project lives under [`examples/sample_plugin/`](../examples/sample_plugin/sample_plugin.c) (prebuilt DLL staged in `dist/examples/sample_plugin.dll`), demonstrating a scalar Effect, Bool & Value Triggers, a Console Command + alias, `hoi4.date.v1`, and `on_game_ready`. (The 64-bit math/array utilities and world state inspector are built directly into `hoi4_mod_plugin.dll` and require no external DLL.)
 
-| Example Project | Demonstrated Capabilities |
-|---|---|
-| [`examples/sample_plugin/`](../examples/sample_plugin/sample_plugin.c) | Scalar Effect, Bool & Value Triggers, Console Command + alias, `hoi4.date.v1`, `on_game_ready` |
-| [`examples/math64_plugin/`](../examples/math64_plugin/math64_plugin.c) | Block-syntax Effects (`sqrt_variable64`, `pow_variable64`, `abs_variable64`, `sort_array64`, `sum_array64`), Block-syntax Triggers (`check_array64_sum`, `check_array64_max`), and `hoi4.var64.v1` |
-| [`examples/world_inspector_plugin/`](../examples/world_inspector_plugin/world_inspector_plugin.c) | Read-only game state command (`world_inspect [TAG]`), live game-state Triggers (`game_is_paused`, `country_military_factories`, `country_political_power`), `hoi4.world_read.v1`, and `hoi4.profiler.v1` |
-
-Build any example independently with MSBuild:
+Build the example independently with MSBuild:
 
 ```bat
-msbuild examples\math64_plugin\math64_plugin.vcxproj /p:Configuration=Release /p:Platform=x64
+msbuild examples\sample_plugin\sample_plugin.vcxproj /p:Configuration=Release /p:Platform=x64
 ```
 
 ---
