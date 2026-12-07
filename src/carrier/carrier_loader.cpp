@@ -44,34 +44,43 @@ static const char* const kProxyNames[29] = {
 };
 
 static HMODULE g_self = NULL;
-static INIT_ONCE g_proxyInitOnce = INIT_ONCE_STATIC_INIT;
-static HMODULE g_realProxyModule = NULL;
+static HMODULE volatile g_realProxyModule = NULL;
 
 extern "C" {
 void* g_proxyProcs[29] = {};
 
-static BOOL CALLBACK ProxyInitCallback(PINIT_ONCE, PVOID, PVOID*) {
-    wchar_t sysDir[MAX_PATH];
-    wchar_t full[MAX_PATH];
-    UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
-    HMODULE real = NULL;
-    if (n > 0 && n + 20 < MAX_PATH) {
-        _snwprintf_s(full, _countof(full), _TRUNCATE, L"%s\\D3DCOMPILER_47.dll", sysDir);
-        real = LoadLibraryExW(full, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    }
-    if (real == NULL || real == g_self) return TRUE;
-    g_realProxyModule = real;
-    for (int i = 0; i < 29; ++i) {
-        FARPROC p = GetProcAddress(real, kProxyNames[i]);
-        if ((void*)p != NULL) InterlockedExchangePointer(&g_proxyProcs[i], (PVOID)(void*)p);
-    }
-    return TRUE;
-}
-
 void* ProxyResolve(unsigned int index) {
     if (index >= 29) return NULL;
-    InitOnceExecuteOnce(&g_proxyInitOnce, ProxyInitCallback, NULL, NULL);
-    return g_proxyProcs[index];
+    void* cached = InterlockedCompareExchangePointer(&g_proxyProcs[index], NULL, NULL);
+    if (cached != NULL) return cached;
+    HMODULE real = (HMODULE)InterlockedCompareExchangePointer((PVOID volatile*)&g_realProxyModule, NULL, NULL);
+    if (real == NULL) {
+        wchar_t sysDir[MAX_PATH];
+        wchar_t full[MAX_PATH];
+        UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+        if (n == 0 || n + 20 >= MAX_PATH) return NULL;
+        _snwprintf_s(full, _countof(full), _TRUNCATE, L"%s\\D3DCOMPILER_47.dll", sysDir);
+        HMODULE loaded = LoadLibraryExW(full, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (loaded == NULL) return NULL;
+        if (loaded == g_self) {
+            FreeLibrary(loaded);
+            return NULL;
+        }
+        HMODULE prior = (HMODULE)InterlockedCompareExchangePointer((PVOID volatile*)&g_realProxyModule, (PVOID)loaded, NULL);
+        if (prior != NULL) {
+            FreeLibrary(loaded);
+            real = prior;
+        } else {
+            real = loaded;
+        }
+    }
+    for (int i = 0; i < 29; ++i) {
+        if (InterlockedCompareExchangePointer(&g_proxyProcs[i], NULL, NULL) == NULL) {
+            FARPROC p = GetProcAddress(real, kProxyNames[i]);
+            if ((void*)p != NULL) InterlockedExchangePointer(&g_proxyProcs[i], (PVOID)(void*)p);
+        }
+    }
+    return InterlockedCompareExchangePointer(&g_proxyProcs[index], NULL, NULL);
 }
 }
 
@@ -97,7 +106,8 @@ static const IMAGE_SECTION_HEADER* FindSection(BYTE* image, unsigned long rva,
     unsigned i;
     for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
         unsigned long vsize = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
-        if (rva >= sec->VirtualAddress && rva + size <= sec->VirtualAddress + vsize) {
+        if (rva >= sec->VirtualAddress &&
+            (unsigned long long)(rva - sec->VirtualAddress) + (unsigned long long)size <= (unsigned long long)vsize) {
             if (writable) *writable = (sec->Characteristics & IMAGE_SCN_MEM_WRITE) != 0;
             return sec;
         }
@@ -476,8 +486,13 @@ static DWORD WINAPI Worker(void* param) {
         mutex = CreateMutexA(NULL, FALSE, mutexName);
     }
     if (mutex != NULL) {
-        holding = WaitForSingleObject(mutex, 60000) == WAIT_OBJECT_0;
-        if (!holding) PLog("[carrier] another carrier holds lock");
+        DWORD wait = WaitForSingleObject(mutex, 60000);
+        holding = (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED);
+        if (!holding) {
+            PLog("[carrier] another carrier holds lock; skipping duplicate load");
+            CloseHandle(mutex);
+            return 0;
+        }
     }
 
     ScanAndLoad();

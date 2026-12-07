@@ -89,7 +89,7 @@ if = {
 
 ## 3. Camera Height Effects
 
-All camera effects work in any scope (`Effect_ScopeAny`) and apply safety clamping (lower limit >= `35`, upper limit <= initial game camera ceiling, minimum span >= `50`).
+All camera effects work in any scope (`Effect_ScopeAny`) and clamp values to safe bounds (lower limit >= `35`, upper limit <= initial game camera ceiling).
 
 | Effect | Parameter | Description |
 |---|---|---|

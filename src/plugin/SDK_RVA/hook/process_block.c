@@ -22,6 +22,7 @@ static CreateProcessWFn g_originalCreateProcessW = NULL;
 static int g_hookInstalled = 0;
 static volatile LONG g_blockingEnabled = 1;
 static volatile LONG g_blockedProcessCount = 0;
+static SRWLOCK g_procBlockLock = SRWLOCK_INIT;
 
 static int ProcBlock_CharsEqualIgnoreCase(char a, char b)
 {
@@ -65,20 +66,16 @@ static int ContainsNoCaseW(const WCHAR* hay, const WCHAR* needle)
 
 static int ShouldBlockA(const char* app, const char* cmd)
 {
-    const char* s = (cmd != NULL && cmd[0] != 0) ? cmd : app;
-    if (s == NULL || s[0] == 0) return 0;
-    if (!ContainsNoCaseA(s, "notepad")) return 0;
-    if (!ContainsNoCaseA(s, ".log")) return 0;
-    return 1;
+    int hasNotepad = ContainsNoCaseA(app, "notepad") || ContainsNoCaseA(cmd, "notepad");
+    int hasLog = ContainsNoCaseA(app, ".log") || ContainsNoCaseA(cmd, ".log");
+    return hasNotepad && hasLog;
 }
 
 static int ShouldBlockW(const WCHAR* app, const WCHAR* cmd)
 {
-    const WCHAR* s = (cmd != NULL && cmd[0] != 0) ? cmd : app;
-    if (s == NULL || s[0] == 0) return 0;
-    if (!ContainsNoCaseW(s, L"notepad")) return 0;
-    if (!ContainsNoCaseW(s, L".log")) return 0;
-    return 1;
+    int hasNotepad = ContainsNoCaseW(app, L"notepad") || ContainsNoCaseW(cmd, L"notepad");
+    int hasLog = ContainsNoCaseW(app, L".log") || ContainsNoCaseW(cmd, L".log");
+    return hasNotepad && hasLog;
 }
 
 static void ClearProcessInfo(LPPROCESS_INFORMATION pi)
@@ -145,29 +142,36 @@ int ProcBlock_Install(void)
 {
     void* t1;
     void* t2;
-    if (g_hookInstalled) return 1;
+    AcquireSRWLockExclusive(&g_procBlockLock);
+    if (g_hookInstalled) {
+        ReleaseSRWLockExclusive(&g_procBlockLock);
+        return 1;
+    }
 
     t1 = ApiTarget(L"kernel32.dll", "CreateProcessA");
     t2 = ApiTarget(L"kernel32.dll", "CreateProcessW");
     if (t1 == NULL && t2 == NULL) {
+        ReleaseSRWLockExclusive(&g_procBlockLock);
         Plugin_Log("[pblock] no CreateProcess found");
         return 0;
     }
 
-    if (t1 != NULL) {
+    if (t1 != NULL && g_originalCreateProcessA == NULL) {
         if (!InlineHook_InstallInto(t1, (void*)Hook_CreateProcessA, (void**)&g_originalCreateProcessA))
             g_originalCreateProcessA = NULL;
     }
-    if (t2 != NULL) {
+    if (t2 != NULL && g_originalCreateProcessW == NULL) {
         if (!InlineHook_InstallInto(t2, (void*)Hook_CreateProcessW, (void**)&g_originalCreateProcessW))
             g_originalCreateProcessW = NULL;
     }
     if (g_originalCreateProcessA == NULL && g_originalCreateProcessW == NULL) {
+        ReleaseSRWLockExclusive(&g_procBlockLock);
         Plugin_Log("[pblock] install failed");
         return 0;
     }
 
     g_hookInstalled = 1;
+    ReleaseSRWLockExclusive(&g_procBlockLock);
     Plugin_Log("[pblock] installed via MinHook A=%p W=%p origA=%p origW=%p",
                t1, t2, (void*)g_originalCreateProcessA, (void*)g_originalCreateProcessW);
     return 1;

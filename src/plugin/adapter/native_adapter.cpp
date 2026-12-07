@@ -93,6 +93,7 @@ bool Hash(const std::vector<BYTE>& data,std::string& result) {
     return ok;
 }
 bool LoadImage(const std::wstring& path,bool verifyLoaded=true) {
+    g_sections.clear();
     if (!ReadFileBytes(path,g_file,512u*1024u*1024u) || !Hash(g_file,g_sha)) {g_reason="IMAGE_READ_OR_HASH_FAILED";return false;}
     if (!Range(0,sizeof(IMAGE_DOS_HEADER))) return false;
     const auto* dos=(const IMAGE_DOS_HEADER*)g_file.data();
@@ -212,12 +213,12 @@ bool Bind(ULONGLONG preferred) {
     }
     return true;
 }
-bool ScanRoots() {
+bool ScanRoots(std::string& scanReason) {
     std::map<uintptr_t,std::vector<DWORD>> objects;std::map<uintptr_t,uintptr_t> seen;
     for(const auto& s:g_sections) {
         if(!(s.flags&IMAGE_SCN_MEM_WRITE))continue;
         std::vector<BYTE> bytes(s.mapped);
-        if(!Read(g_base+s.rva,bytes.data(),bytes.size())) {g_reason="ROOT_SECTION_UNREADABLE";return false;}
+        if(!Read(g_base+s.rva,bytes.data(),bytes.size())) {scanReason="ROOT_SECTION_UNREADABLE";return false;}
         for(size_t i=0;i+8<=bytes.size();i+=8) {
             uintptr_t obj;memcpy(&obj,bytes.data()+i,8);
             if(obj<0x10000 || obj>0x7fffffffffffULL || obj%8)continue;
@@ -228,8 +229,12 @@ bool ScanRoots() {
         }
     }
     g_roots.clear();
-    if(objects.size()!=1) {g_reason=objects.empty()?"OBJECT_MISSING":"OBJECT_AMBIGUOUS";return false;}
+    if(objects.size()!=1) {scanReason=objects.empty()?"OBJECT_MISSING":"OBJECT_AMBIGUOUS";return false;}
     g_roots=objects.begin()->second;return true;
+}
+bool ScanRoots() {
+    std::string ignored;
+    return ScanRoots(ignored);
 }
 bool VerifyTableDigest(const TableDigest& digest) {
     if(!digest.valid)return false;
@@ -256,7 +261,10 @@ void ReleaseInitImage() {
 }
 bool Capture(NativeCameraSnapshot& out,bool full,bool validateValues=true) {
     if(!g_bound) {strcpy_s(out.status,g_reason.c_str());return false;}
-    if(full || g_roots.empty()) if(!ScanRoots()) {strcpy_s(out.status,g_reason.c_str());return false;}
+    if(full || g_roots.empty()) {
+        std::string scanReason;
+        if(!ScanRoots(scanReason)) {strcpy_s(out.status,scanReason.c_str());return false;}
+    }
     uintptr_t obj=0,vt=0,cam=0,fn=0;
     for(DWORD root:g_roots) {uintptr_t p=0;if(!Ptr(g_base+root,p) || !p || (obj && p!=obj)){g_roots.clear();strcpy_s(out.status,"STATE_CHANGED");return false;}obj=p;}
     if(!Ptr((void*)obj,vt)) {g_roots.clear();strcpy_s(out.status,"OBJECT_UNREADABLE");return false;}
@@ -360,11 +368,12 @@ int NativeAdapter_ScriptTemplate(int kind,NativeScriptTemplate* out) {
     *out=g_scriptTemplates[kind];return 1;
 }
 const char* NativeAdapter_RegistryDiagnostic(void) {return g_scriptReason.c_str();}
-int NativeAdapter_CameraWriteAllowed(void) {return g_groupReady[NG_CAMERA_WRITE] && g_bound && g_profile.camera==g_fieldValues[NFL_CAMERA_OBJECT] && g_profile.height==g_fieldValues[NFL_CAMERA_HEIGHT] && g_profile.minimum==g_fieldValues[NFL_CAMERA_MINIMUM] && g_profile.maximum==g_fieldValues[NFL_CAMERA_MAXIMUM];}
+int NativeAdapter_CameraWriteAllowed(void) {return InterlockedCompareExchange(&g_prepared,0,0) && g_groupReady[NG_CAMERA_WRITE] && g_bound && g_profile.camera==g_fieldValues[NFL_CAMERA_OBJECT] && g_profile.height==g_fieldValues[NFL_CAMERA_HEIGHT] && g_profile.minimum==g_fieldValues[NFL_CAMERA_MINIMUM] && g_profile.maximum==g_fieldValues[NFL_CAMERA_MAXIMUM];}
 const char* NativeAdapter_Diagnostic(void) {return g_reason.c_str();}
 void NativeAdapter_Report(const char* name,int available,const char* reason) {
-    if(!name || !reason || g_log.empty())return;
+    if(!name || !reason)return;
     AcquireSRWLockExclusive(&g_logLock);
+    if(g_log.empty()) {ReleaseSRWLockExclusive(&g_logLock);return;}
     auto it=g_status.find(name);
     if(it==g_status.end() || it->second.available!=!!available || it->second.reason!=reason) {
         g_status[name]={!!available,reason};

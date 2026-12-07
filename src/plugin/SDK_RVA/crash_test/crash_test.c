@@ -7,6 +7,7 @@
 
 #include "../common/plugin_log.h"
 
+#if defined(_DEBUG) || defined(HOI4_PLUGIN_ENABLE_DEV_TOOLS)
 static DWORD WINAPI CrashTest_DereferenceNullInWorkerThread(LPVOID param)
 {
     volatile unsigned int* nullPointer = (volatile unsigned int*)0;
@@ -46,3 +47,9 @@ int CrashTest_RegisterCommands(void)
     return ConsoleCmd_RegisterAll(kCrashTestCommandDefs,
                                   (int)(sizeof(kCrashTestCommandDefs) / sizeof(kCrashTestCommandDefs[0])));
 }
+#else
+int CrashTest_RegisterCommands(void)
+{
+    return 0;
+}
+#endif

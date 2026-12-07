@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 jobs:
   build-x64:
     runs-on: windows-latest
@@ -27,13 +31,13 @@ jobs:
           $out = & msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
           $out | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $warns = $out | Select-String -Pattern ': warning '
+          $warns = $out | Select-String -Pattern ':\s*(?:warning|警告)\s+[A-Z]+\d+'
           if ($warns) {
             Write-Error "Build emitted compiler warnings"
             exit 1
           }
 
-      - name: Verify static /MT, D3DCOMPILER_47 exports, and console self-tests
+      - name: Verify static /MT, clean PDBs, D3DCOMPILER_47 exports + ordinals, and console self-tests
         shell: pwsh
         run: |
           .\build\Release\hoi4_debug_console.exe --self-test
@@ -43,15 +47,16 @@ jobs:
           .\build\Release\hoi4_debug_console.exe --status-color-self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
-          import pathlib, struct
+          import pathlib, re, struct
           bad_prefixes = ("vcruntime140", "msvcp140", "ucrtbase", "api-ms-win-crt-")
+          abs_pdb = re.compile(rb"[A-Za-z]:\\[^\x00]+\.pdb")
           def pe_imports(p):
               d = p.read_bytes()
               pe = struct.unpack_from("<I", d, 0x3C)[0]
               nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
               imp = struct.unpack_from("<I", d, pe + 24 + 120)[0]
               secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
-              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + max(vs, rs)), None)
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + rs), None)
               out, pos = [], r2o(imp)
               while pos is not None:
                   nr = struct.unpack_from("<I", d, pos + 12)[0]
@@ -66,20 +71,25 @@ jobs:
               nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
               exp = struct.unpack_from("<I", d, pe + 24 + 112)[0]
               secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
-              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + max(vs, rs)), None)
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + rs), None)
               ep = r2o(exp)
-              _, _, nnames, _, nrva, _ = struct.unpack_from("<IIIIII", d, ep + 16)
-              names = set()
+              base, _, nnames, _, nrva, orva = struct.unpack_from("<IIIIII", d, ep + 16)
+              res = {}
               for i in range(nnames):
                   no = r2o(struct.unpack_from("<I", d, r2o(nrva) + i * 4)[0])
-                  names.add(d[no:d.index(b"\x00", no)].decode("ascii"))
-              return names
+                  oi = struct.unpack_from("<H", d, r2o(orva) + i * 2)[0]
+                  res[d[no:d.index(b"\x00", no)].decode("ascii")] = base + oi
+              return res
           for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe"):
-              imps = pe_imports(pathlib.Path("build/Release") / name)
-              bad = [x for x in imps if x.lower().startswith(bad_prefixes)]
+              p = pathlib.Path("build/Release") / name
+              raw = p.read_bytes()
+              bad = [x for x in pe_imports(p) if x.lower().startswith(bad_prefixes)]
               assert not bad, f"External CRT in {name}: {bad}"
+              assert not abs_pdb.findall(raw), f"Local PDB path leaked in {name}"
+              if name == "hoi4_mod_plugin.dll":
+                  assert b"crashme" not in raw and b"crashme_main" not in raw, "Dev crashme leaked into Release DLL"
           ours = pe_exports(pathlib.Path("build/Release/D3DCOMPILER_47.dll"))
           ref = pe_exports(pathlib.Path(r"C:\Windows\System32\D3DCOMPILER_47.dll"))
-          assert ours == ref, f"Export mismatch missing={ref-ours} extra={ours-ref}"
-          print(f"CI checks PASSED: static /MT verified, D3DCOMPILER_47 exports={len(ours)}/{len(ref)}")
+          assert ours == ref, f"Export/ordinal mismatch: ours={ours} ref={ref}"
+          print(f"CI checks PASSED: static /MT, clean PDBs, D3DCOMPILER_47 exports+ordinals={len(ours)}/{len(ref)}")
           '@ | python -

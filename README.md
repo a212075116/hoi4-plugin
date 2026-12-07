@@ -21,7 +21,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 | `src/plugin/` | Main plugin DLL (`hoi4_mod_plugin.dll`) and C/C++ extension modules |
 | `src/debug_console/` | Standalone external debug console (`hoi4_debug_console.exe`) |
 | `bindings/` | Per-version SHA-256 binding profiles (`.profile`, `.registry`, `.symbols`) |
-| `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` |
+| `dist/` | Ready-to-deploy `Release\|x64` static-CRT (`/MT`) binaries (`D3DCOMPILER_47.dll`, `hoi4_mod_plugin.dll`, `hoi4_debug_console.exe`) and `bindings/` (gitignored; included in release archives or built locally) |
 | `docs/` | User, modder, and C API interface documentation |
 | `Directory.Build.props` | Unified MSBuild settings (Windows SDK `10.0`, static `/MT`, hardening flags) |
 | `hoi4-plugin.sln` | Visual Studio 2022 (`v143`, x64) solution file |

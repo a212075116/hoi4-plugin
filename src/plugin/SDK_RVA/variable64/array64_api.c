@@ -108,7 +108,12 @@ static int a64_read(void* self,const TriggerScopeView* view,unsigned int offset,
 static int a64_resolve_root(char out[MAX_PATH])
 {
     const char* root=FileRedirect_GameRoot();
-    if(root&&root[0]!=0)return strcpy_s(out,MAX_PATH,root)==0;
+    if(root&&root[0]!=0){
+        size_t len=strlen(root);
+        if(len>=MAX_PATH)return 0;
+        memcpy(out,root,len+1);
+        return 1;
+    }
     {
         DWORD n=GetModuleFileNameA(NULL,out,MAX_PATH);
         char* slash;
@@ -187,6 +192,7 @@ static void a64_execute(void* self,void* ctx,int operation,int native_mode)
         if(result==1)status=0;else{
             int finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,1);
             if(finalized<0)finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,2);
+            if(finalized<0)finalized=Array64_JournalFinish(c,name,scope,lineage,record,bytes,journal,3);
             status=finalized>0?0:result;
         }goto done;
     }

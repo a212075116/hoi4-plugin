@@ -355,7 +355,15 @@ static void Logs(std::wstring root) {
     tails.push_back({root + L"\\hoi4plugin_function_log.log"});
     if (!g_logDirectory.empty()) {
         tails.clear();
-        for (auto name : {L"game.log", L"error.log", L"plugin.log", L"hoi4plugin_function_log.log"}) tails.push_back({g_logDirectory + L"\\" + name});
+        std::wstring pluginLog = g_logDirectory + L"\\plugin.log";
+        if (GetFileAttributesW(pluginLog.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            std::wstring modLog = g_logDirectory + L"\\mod_loader.log";
+            if (GetFileAttributesW(modLog.c_str()) != INVALID_FILE_ATTRIBUTES) pluginLog = modLog;
+        }
+        tails.push_back({g_logDirectory + L"\\game.log"});
+        tails.push_back({g_logDirectory + L"\\error.log"});
+        tails.push_back({pluginLog});
+        tails.push_back({g_logDirectory + L"\\hoi4plugin_function_log.log"});
     }
     ULONGLONG warned = 0;
     const wchar_t* labels[] = {L"GAME", L"ERROR", L"PLUGIN", L"FUNCTION"};

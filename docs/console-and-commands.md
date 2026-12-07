@@ -19,7 +19,7 @@
 | `--interactive-command "<cmd>"` | Execute a single command on the interactive lane |
 | `--complete <PREFIX>` | Query read-only Tab completion candidates matching `<PREFIX>` |
 | `--logs-ms <1..60000>` | Stream plugin logs for the specified duration (milliseconds) and exit |
-| `--log-dir <DIR>` | Override the log directory scanned by the console client |
+| `--log-dir <DIR>` | Override the log directory scanned by the console client (reads `game.log`, `error.log`, `plugin.log` or `mod_loader.log`, and `hoi4plugin_function_log.log`) |
 | `--read-only` | Connect in read-only mode (disables command submission) |
 | `--session-stdio` | Line-oriented interactive stdio session mode |
 | `--self-test` | Run offline client protocol/logic self-tests |
@@ -31,7 +31,7 @@
 | Command | Action |
 |---|---|
 | `/help` | Show interactive console help |
-| `/filter <text>` | Filter displayed log lines by substring |
+| `/filter <all\|game\|error\|plugin\|function>` | Filter displayed log lines by log source channel |
 | `/clear` | Clear the console viewport |
 | `/reconnect` | Reconnect pipes to the game process |
 | `/quit` | Exit the external console cleanly (does not close the game) |

@@ -21,16 +21,18 @@ ProxySlowPath PROC FRAME
     movdqu xmm1, xmmword ptr [rsp+30h]
     movdqu xmm2, xmmword ptr [rsp+40h]
     movdqu xmm3, xmmword ptr [rsp+50h]
-    add rsp, 68h
-    mov rcx, [rsp+8]
-    mov rdx, [rsp+10h]
-    mov r8, [rsp+18h]
-    mov r9, [rsp+20h]
+    mov rcx, [rsp+70h]
+    mov rdx, [rsp+78h]
+    mov r8, [rsp+80h]
+    mov r9, [rsp+88h]
     test rax, rax
     jz ProxyFail
+    add rsp, 68h
+    db 48h
     jmp rax
 ProxyFail:
     mov eax, 80004005h
+    add rsp, 68h
     ret
 ProxySlowPath ENDP
 

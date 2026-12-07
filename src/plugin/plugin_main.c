@@ -181,7 +181,7 @@ static int GroupAvailable(int group, const char* capability)
 static void RegisterPluginGroups(const char* kind, int (*ready)(void), PluginRegistrationStep* steps, const char** disabled, int count)
 {
     int round, i, complete = 0;
-    for (round = 0; round < 3000 && !complete; ++round) {
+    for (round = 0; round < 18000 && !complete; ++round) {
         if (ready()) complete = PluginRegistration_Poll(steps, count);
         if (!complete) Sleep(10);
     }

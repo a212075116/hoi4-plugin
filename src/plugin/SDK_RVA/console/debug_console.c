@@ -184,6 +184,8 @@ static long long __fastcall Frame(long long object, char mode) {
     return r;
 }
 
+static HWND g_stableWindow;
+static DWORD g_stableTid;
 static int g_windowStableTicks;
 
 static BOOL CALLBACK FindWindowThread(HWND w, LPARAM unused) {
@@ -191,8 +193,14 @@ static BOOL CALLBACK FindWindowThread(HWND w, LPARAM unused) {
     RECT rect;
     (void)unused;
     if (pid == GetCurrentProcessId() && !GetWindow(w, GW_OWNER) && IsWindowVisible(w) &&
-        GetWindowRect(w, &rect) && (rect.right - rect.left) >= 320 && (rect.bottom - rect.top) >= 200) {
-        if (++g_windowStableTicks >= 10) g_thread = tid;
+        (IsIconic(w) || (GetWindowRect(w, &rect) && (rect.right - rect.left) >= 320 && (rect.bottom - rect.top) >= 200))) {
+        if (w != g_stableWindow || tid != g_stableTid) {
+            g_stableWindow = w;
+            g_stableTid = tid;
+            g_windowStableTicks = 1;
+        } else if (++g_windowStableTicks >= 10) {
+            g_thread = tid;
+        }
         return FALSE;
     }
     return TRUE;
