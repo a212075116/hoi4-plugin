@@ -10,7 +10,7 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 - **64-Bit Script Numerics (`variable64` & `Array64`)**: 64-bit scalar variable effects and journaled persistent arrays (`10` effects + `1` trigger) avoiding 32-bit overflow in script calculations.
 - **Custom Effect & Trigger Registration API**: C macros and registration interfaces for adding custom HOI4 script effects, boolean/value/variable triggers, and tooltips.
 - **Camera Height & Game Date Controls**: Script effects and console commands for smooth camera height / limit adjustment and in-game calendar manipulation.
-- **External Debug Console (`hoi4_debug_console.exe`)**: Independent console client supporting live log streaming, command execution, and read-only Tab completion (disabled in multiplayer).
+- **External Debug Console (`hoi4_debug_console.exe`)**: Independent console client supporting `-out_console` auto-launch, live log streaming, command execution, read-only Tab completion, and `<command> -help_this` read-only command inspection (command execution disabled in multiplayer).
 - **Achievement Compatibility**: Preserves vanilla achievement condition checks while providing status/UI diagnostic commands.
 - **Fail-Closed Version Profiles (`bindings/`)**: Version-locked binding profiles keyed by `hoi4.exe` SHA-256; unrecognized or unapproved game builds safely disable affected modules rather than running with mismatched profiles.
 

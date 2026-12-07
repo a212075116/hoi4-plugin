@@ -126,28 +126,23 @@ DWORD ConsoleManagerRva(const std::wstring& exe, DWORD imageSize, std::string& e
         cachedPath = exe; cachedInfo = after; cachedSha = sha;
     }
     size_t slash = exe.find_last_of(L"\\/");
-    std::wstring root = exe.substr(0, slash == std::wstring::npos ? 0 : slash + 1);
-    std::wstring shaW(cachedSha.begin(), cachedSha.end());
-    std::wstring profile = root + L"hoi4-plugin\\bindings\\" + shaW + L".symbols";
-    std::ifstream file(profile, std::ios::binary);
-    if (!file) {
-        profile = root + L"hoi4plugins\\bindings\\" + shaW + L".symbols";
-        file.open(profile, std::ios::binary);
-    }
+    std::wstring baseDir = exe.substr(0, slash == std::wstring::npos ? 0 : slash + 1);
+    std::wstring suffix = std::wstring(cachedSha.begin(), cachedSha.end()) + L".symbols";
+    std::wstring primary = baseDir + L"hoi4-plugin\\bindings\\" + suffix;
+    std::wstring fallback = baseDir + L"hoi4plugins\\bindings\\" + suffix;
+    std::ifstream file(primary, std::ios::binary);
+    if (!file) file.open(fallback, std::ios::binary);
     if (!file) { error = "Console binding: PROFILE_UNREADABLE"; return 0; }
     std::string bytes(32769, '\0');
     file.read(&bytes[0], (std::streamsize)bytes.size()); bytes.resize((size_t)file.gcount());
     if (file.bad()) { error = "Console binding: PROFILE_READ_FAILED"; return 0; }
     return ProfileManagerRva(bytes, cachedSha, imageSize, error);
 }
-}
 
-std::vector<std::string> CommandCatalog::Query(DWORD pid, const std::string& prefix, std::string& error) {
-    if (!prefix.empty() && prefix[0] == '/') {
-        return Completion::Matching({"/help", "/filter", "/clear", "/reconnect", "/quit"}, prefix);
-    }
+bool ReadAllEntries(DWORD pid, std::vector<CommandCatalog::CommandInfo>& outEntries, std::string& error) {
+    outEntries.clear();
     OwnedHandle process(OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
-    if (!process) { error = "Cannot read this game's command catalog."; return {}; }
+    if (!process) { error = "Cannot read this game's command catalog."; return false; }
     uintptr_t base = 0; std::wstring exe;
     {
         OwnedHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid));
@@ -162,46 +157,98 @@ std::vector<std::string> CommandCatalog::Query(DWORD pid, const std::string& pre
     IMAGE_DOS_HEADER dos = {}; IMAGE_NT_HEADERS64 nt = {};
     if (!read(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 || dos.e_lfanew > 4096 ||
         !read(base + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) {
-        error = "Unsupported game version; command catalog not read."; return {};
+        error = "Unsupported game version; command catalog not read."; return false;
     }
     DWORD managerRva = ConsoleManagerRva(exe, nt.OptionalHeader.SizeOfImage, error);
-    if (!managerRva) return {};
+    if (!managerRva) return false;
     struct Table { uintptr_t data; int capacity, count; };
     struct RemoteString { unsigned char data[16]; uint64_t size, capacity; };
-    auto name = [&](const RemoteString& value, std::string& text) {
-        if (!value.size || value.size > 128 || value.capacity < value.size) return false;
+    auto readRemoteString = [&](const RemoteString& value, size_t maxLen, bool allowEmpty, std::string& text) {
+        text.clear();
+        if (value.size > maxLen || value.capacity < value.size) return false;
+        if (!value.size) return allowEmpty;
         if (value.capacity <= 15) text.assign((const char*)value.data, (size_t)value.size);
         else { uintptr_t pointer = 0; memcpy(&pointer, value.data, sizeof(pointer)); text.resize((size_t)value.size); if (!read(pointer, &text[0], text.size())) return false; }
-        return std::all_of(text.begin(), text.end(), Completion::NameChar);
+        return true;
     };
-    std::vector<std::string> names;
+    auto readName = [&](const RemoteString& value, std::string& text) {
+        return readRemoteString(value, 128, false, text) && std::all_of(text.begin(), text.end(), Completion::NameChar);
+    };
     bool stable = false;
     for (int attempt = 0; attempt < 3 && !stable; ++attempt) {
-        uintptr_t manager = 0; Table before = {}, after = {}; names.clear();
+        uintptr_t manager = 0; Table before = {}, after = {}; outEntries.clear();
         if (!read(base + managerRva, &manager, sizeof(manager)) || !read(manager, &before, sizeof(before)) || before.count <= 0 || before.count > 8192 || before.capacity < before.count || before.capacity > 100000) break;
         std::vector<unsigned char> entries((size_t)before.count * 456);
         if (!read(before.data, entries.data(), entries.size())) continue;
         bool valid = true;
         for (int i = 0; i < before.count && valid; ++i) {
             const unsigned char* entry = entries.data() + (size_t)i * 456;
-            RemoteString value = {}; std::string text;
+            CommandCatalog::CommandInfo info;
+            RemoteString value = {};
             memcpy(&value, entry + 8, sizeof(value));
-            if (!name(value, text)) { valid = false; break; }
-            names.push_back(text);
+            if (!readName(value, info.name)) { valid = false; break; }
             int aliases = 0; memcpy(&aliases, entry + 40, sizeof(aliases));
             if (aliases < 0 || aliases > 3) { valid = false; break; }
             for (int j = 0; j < aliases; ++j) {
                 uintptr_t pointer = 0; memcpy(&pointer, entry + 48 + j * 8, sizeof(pointer));
-                text.clear(); bool terminated = false;
-                for (int k = 0; k < 129; ++k) { char c = 0; if (!read(pointer + k, &c, 1)) break; if (!c) { terminated = true; break; } if (!Completion::NameChar(c)) break; text += c; }
-                if (!terminated || text.empty()) { valid = false; break; }
-                names.push_back(text);
+                std::string alias; bool terminated = false;
+                for (int k = 0; k < 129; ++k) { char c = 0; if (!read(pointer + k, &c, 1)) break; if (!c) { terminated = true; break; } if (!Completion::NameChar(c)) break; alias += c; }
+                if (!terminated || alias.empty()) { valid = false; break; }
+                info.aliases.push_back(std::move(alias));
             }
+            if (!valid) break;
+            RemoteString descVal = {};
+            memcpy(&descVal, entry + 72, sizeof(descVal));
+            if (!readRemoteString(descVal, 1024, true, info.description)) info.description.clear();
+            int argCount = 0; memcpy(&argCount, entry + 128, sizeof(argCount));
+            if (argCount > 0 && argCount <= 10) {
+                for (int j = 0; j < argCount; ++j) {
+                    RemoteString argVal = {}; std::string argText;
+                    memcpy(&argVal, entry + 136 + (size_t)j * 32, sizeof(argVal));
+                    if (readRemoteString(argVal, 128, false, argText)) info.args.push_back(std::move(argText));
+                }
+            }
+            outEntries.push_back(std::move(info));
         }
         uintptr_t currentManager = 0;
         stable = valid && read(base + managerRva, &currentManager, sizeof(currentManager)) && currentManager == manager && read(manager, &after, sizeof(after)) && memcmp(&before, &after, sizeof(before)) == 0;
     }
     process.reset();
-    if (!stable) { error = "Command catalog not ready or changed during snapshot; try Tab again."; return {}; }
+    if (!stable) { outEntries.clear(); error = "Command catalog not ready or changed during snapshot; try again."; return false; }
+    return true;
+}
+}
+
+std::vector<std::string> CommandCatalog::Query(DWORD pid, const std::string& prefix, std::string& error) {
+    if (!prefix.empty() && prefix[0] == '/') {
+        return Completion::Matching({"/help", "/filter", "/clear", "/reconnect", "/quit"}, prefix);
+    }
+    std::vector<CommandInfo> entries;
+    if (!ReadAllEntries(pid, entries, error)) return {};
+    std::vector<std::string> names;
+    names.reserve(entries.size() * 2);
+    for (const auto& entry : entries) {
+        names.push_back(entry.name);
+        for (const auto& alias : entry.aliases) names.push_back(alias);
+    }
     return Completion::Matching(std::move(names), prefix);
+}
+
+bool CommandCatalog::Describe(DWORD pid, const std::string& query, CommandInfo& out, std::string& error) {
+    out = {};
+    if (query.empty() || query.size() > 128 || !std::all_of(query.begin(), query.end(), Completion::NameChar)) {
+        error = "Invalid command name.";
+        return false;
+    }
+    std::vector<CommandInfo> entries;
+    if (!ReadAllEntries(pid, entries, error)) return false;
+    for (const auto& entry : entries) {
+        if (Completion::EqualsIgnoreCase(entry.name, query)) { out = entry; return true; }
+    }
+    for (const auto& entry : entries) {
+        for (const auto& alias : entry.aliases) {
+            if (Completion::EqualsIgnoreCase(alias, query)) { out = entry; return true; }
+        }
+    }
+    return false;
 }

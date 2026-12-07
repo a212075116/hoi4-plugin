@@ -27,10 +27,11 @@
 | `--completion-self-test` | Run offline completion & profile-binding self-tests |
 | `--status-color-self-test` | Run console status color formatting self-tests |
 
-### Interactive Slash Commands
+### Interactive Slash Commands & Command Help (`-help_this`)
 
 | Command | Action |
 |---|---|
+| `<command> -help_this` | Inspect any game, plugin, or `/local` command (canonical name, aliases, parameters, description) without executing it; also works via `--command "<cmd> -help_this"` and `--session-stdio` |
 | `/help` | Show interactive console help |
 | `/filter <all\|game\|error\|plugin\|function>` | Filter displayed log lines by log source channel |
 | `/clear` | Clear the console viewport |

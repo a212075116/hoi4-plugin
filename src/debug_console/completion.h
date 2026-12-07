@@ -43,4 +43,29 @@ inline bool Token(const std::wstring& edit, size_t cursor, size_t& begin, size_t
     for (size_t i = begin; i < cursor; ++i) { if (edit[i] > 127 || !NameChar((char)edit[i])) return false; prefix += Lower((char)edit[i]); }
     return prefix.size() <= 128;
 }
+inline bool EqualsIgnoreCase(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) if (Lower(a[i]) != Lower(b[i])) return false;
+    return true;
+}
+inline bool ParseHelpThis(const std::string& line, std::string& target) {
+    target.clear();
+    std::vector<std::string> tokens;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n')) ++i;
+        if (i >= line.size()) break;
+        size_t start = i;
+        while (i < line.size() && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' && line[i] != '\n') ++i;
+        tokens.push_back(line.substr(start, i - start));
+    }
+    if (tokens.empty()) return false;
+    const std::string& last = tokens.back();
+    if (!EqualsIgnoreCase(last, "-help_this") && !EqualsIgnoreCase(last, "--help_this")) return false;
+    if (tokens.size() == 1) return true;
+    const std::string& first = tokens.front();
+    if (first.empty() || first.size() > 128 || !std::all_of(first.begin(), first.end(), NameChar)) return false;
+    target = first;
+    return true;
+}
 }

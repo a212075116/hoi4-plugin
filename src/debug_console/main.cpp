@@ -341,6 +341,17 @@ static int CompletionSelfTest() {
     check(Completion::RowSize() == 5);
     check(Completion::CandidateColor(0) == 9 && Completion::CandidateColor(1) == 11);
     check(Completion::CandidateColor(4) == 9 && Completion::CandidateColor(5) == 11);
+    std::string helpTarget;
+    check(Completion::ParseHelpThis("ShowTechBonus -help_this", helpTarget) && helpTarget == "ShowTechBonus");
+    check(Completion::ParseHelpThis("  sgd   -HELP_THIS  ", helpTarget) && helpTarget == "sgd");
+    check(Completion::ParseHelpThis("plugins --help_this", helpTarget) && helpTarget == "plugins");
+    check(Completion::ParseHelpThis("add_equipment 100 -help_this", helpTarget) && helpTarget == "add_equipment");
+    check(Completion::ParseHelpThis("/filter -help_this", helpTarget) && helpTarget == "/filter");
+    check(Completion::ParseHelpThis("-help_this", helpTarget) && helpTarget.empty());
+    check(!Completion::ParseHelpThis("ShowTechBonus", helpTarget));
+    check(!Completion::ParseHelpThis("eval_effect \"-help_this\"", helpTarget));
+    check(!Completion::ParseHelpThis("bad;cmd -help_this", helpTarget));
+    check(!Completion::ParseHelpThis("", helpTarget));
     printf("%d/%d completion tests; no game commands executed\n", passed, total); return passed == total ? 0 : 1;
 }
 
@@ -421,7 +432,165 @@ public:
     }
     ~CommandQueue() { Stop(); }
 };
+static void SplitLines(const std::string& text, std::vector<std::string>& out) {
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find('\n', start);
+        std::string part = end == std::string::npos ? text.substr(start) : text.substr(start, end - start);
+        if (!part.empty() && part.back() == '\r') part.pop_back();
+        if (!part.empty()) out.push_back(std::move(part));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+}
+
+static bool IsUnhelpfulEngineHelp(const std::string& text) {
+    std::string low = text;
+    for (char& c : low) c = Completion::Lower(c);
+    size_t first = low.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return true;
+    low = low.substr(first);
+    return low.find("no help for") != std::string::npos
+        || low.find("unknown command") != std::string::npos
+        || low.find("not executed") != std::string::npos
+        || low.find("disabled in multiplayer") != std::string::npos;
+}
+
+static bool LocalHelpLines(const std::string& target, std::vector<std::string>& lines) {
+    struct LocalDoc { const char* name; const char* usage; const char* desc; };
+    static const LocalDoc docs[] = {
+        { "/help", "/help", "Show local external-console shortcuts and help syntax (<command> -help_this)." },
+        { "/filter", "/filter <all|game|error|plugin|function>", "Filter live log output by channel (all, game.log, error.log, plugin log, or function status log)." },
+        { "/clear", "/clear", "Clear the external console screen buffer." },
+        { "/reconnect", "/reconnect", "Reconnect the named pipe session to the running HOI4 process." },
+        { "/quit", "/quit", "Close this external console window cleanly without closing HOI4." }
+    };
+    for (const auto& d : docs) {
+        if (Completion::EqualsIgnoreCase(target, d.name)) {
+            lines.push_back(std::string("[info] Help for local command: ") + d.name);
+            lines.push_back(std::string("  Usage: ") + d.usage);
+            lines.push_back(std::string("  Description: ") + d.desc);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool QueryHelpThis(const std::string& target, std::vector<std::string>& lines) {
+    lines.clear();
+    if (target.empty()) {
+        lines.push_back("[info] Usage: <command> -help_this");
+        lines.push_back("  Shows aliases, parameters, and description for any game, plugin, or /local command without executing it.");
+        return true;
+    }
+    if (target[0] == '/') {
+        if (LocalHelpLines(target, lines)) return true;
+        lines.push_back("[warning] Unknown local command: " + target + " (available: /help, /filter, /clear, /reconnect, /quit)");
+        return false;
+    }
+    CommandCatalog::CommandInfo info;
+    std::string catErr;
+    bool inCatalog = CommandCatalog::Describe(g_pid, target, info, catErr);
+    if (inCatalog) {
+        std::string header = "[info] Help for: " + info.name;
+        if (!info.aliases.empty()) {
+            header += " (aliases: ";
+            for (size_t i = 0; i < info.aliases.size(); ++i) {
+                if (i) header += ", ";
+                header += info.aliases[i];
+            }
+            header += ")";
+        }
+        if (!Completion::EqualsIgnoreCase(info.name, target)) header += " [via alias: " + target + "]";
+        lines.push_back(header);
+        std::string usage = "  Usage: " + info.name;
+        if (!info.args.empty()) {
+            for (const auto& arg : info.args) {
+                bool wrapped = !arg.empty() && (arg.front() == '<' || arg.front() == '[');
+                usage += wrapped ? (" " + arg) : (" <" + arg + ">");
+            }
+        } else {
+            usage += " (no declared parameters)";
+        }
+        lines.push_back(usage);
+        if (!info.description.empty()) {
+            std::vector<std::string> descLines;
+            SplitLines(info.description, descLines);
+            for (size_t i = 0; i < descLines.size(); ++i) {
+                lines.push_back((i == 0 ? "  Description: " : "               ") + descLines[i]);
+            }
+            return true;
+        }
+        if (!g_readOnly) {
+            DcResponse res = {0}; std::string engText;
+            if (Send("help " + info.name, res, engText) && res.status == DC_EXECUTED && !IsUnhelpfulEngineHelp(engText)) {
+                std::vector<std::string> helpLines;
+                SplitLines(engText, helpLines);
+                for (size_t i = 0; i < helpLines.size(); ++i) {
+                    lines.push_back((i == 0 ? "  Description: " : "               ") + helpLines[i]);
+                }
+                return true;
+            }
+        }
+        lines.push_back("  Description: (no built-in description provided by the game engine)");
+        return true;
+    }
+    if (!g_readOnly) {
+        DcResponse res = {0}; std::string engText;
+        if (Send("help " + target, res, engText) && res.status == DC_EXECUTED && !IsUnhelpfulEngineHelp(engText)) {
+            lines.push_back("[info] Help for: " + target);
+            std::vector<std::string> helpLines;
+            SplitLines(engText, helpLines);
+            for (size_t i = 0; i < helpLines.size(); ++i) {
+                lines.push_back((i == 0 ? "  Description: " : "               ") + helpLines[i]);
+            }
+            return true;
+        }
+    }
+    if (!catErr.empty()) {
+        lines.push_back("[warning] Command catalog unavailable (" + catErr + "); cannot inspect: " + target);
+        return false;
+    }
+    lines.push_back("[warning] Command not found: " + target);
+    std::string sugErr;
+    auto suggestions = CommandCatalog::Query(g_pid, target, sugErr);
+    if (suggestions.empty()) {
+        auto all = CommandCatalog::Query(g_pid, "", sugErr);
+        std::string lowTarget = target;
+        for (char& c : lowTarget) c = Completion::Lower(c);
+        for (const auto& item : all) {
+            std::string lowItem = item;
+            for (char& c : lowItem) c = Completion::Lower(c);
+            if (lowItem.find(lowTarget) != std::string::npos) suggestions.push_back(item);
+        }
+        if (suggestions.empty() && lowTarget.size() >= 4) {
+            std::string p4 = lowTarget.substr(0, 4);
+            for (const auto& item : all) {
+                if (Completion::Starts(item, p4)) suggestions.push_back(item);
+            }
+        }
+    }
+    if (!suggestions.empty()) {
+        std::string list = "  Similar commands: ";
+        size_t limit = suggestions.size() < 10 ? suggestions.size() : 10;
+        for (size_t i = 0; i < limit; ++i) {
+            if (i) list += ", ";
+            list += suggestions[i];
+        }
+        if (suggestions.size() > limit) list += " ...";
+        lines.push_back(list);
+    }
+    return false;
+}
+
 static void ExecuteLine(const std::string& line) {
+    std::string helpTarget;
+    if (Completion::ParseHelpThis(line, helpTarget)) {
+        std::vector<std::string> helpLines;
+        QueryHelpThis(helpTarget, helpLines);
+        for (const auto& hl : helpLines) Print(Wide(hl));
+        return;
+    }
     if (g_readOnly) { Print(L"[function:unavailable] console.commands : UNREVIEWED_BUILD_READ_ONLY_VIEWER"); return; }
     if (line == "/reconnect") {
         if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
@@ -517,8 +686,15 @@ int wmain(int argc, wchar_t** argv) {
         std::thread logWorker;
         if (!g_logDirectory.empty()) logWorker = std::thread(Logs, std::wstring(gamePath));
         while (std::getline(std::cin, line)) {
+            std::string helpTarget;
             if (line == "/quit") break;
             if (line == "/help") { Print(L"[LOCAL] responsive"); continue; }
+            if (Completion::ParseHelpThis(line, helpTarget)) {
+                std::vector<std::string> helpLines;
+                QueryHelpThis(helpTarget, helpLines);
+                for (const auto& hl : helpLines) Print(Wide(hl));
+                continue;
+            }
             if (!commands.Submit(line)) Print(L"[CONSOLE] Queue busy; command not accepted.");
             else Print(L"[QUEUED] " + Wide(line));
         }
@@ -540,8 +716,17 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     if (!command.empty()) {
+        std::string utf8Cmd = Utf8(command), helpTarget;
+        if (Completion::ParseHelpThis(utf8Cmd, helpTarget)) {
+            std::vector<std::string> helpLines;
+            bool found = QueryHelpThis(helpTarget, helpLines);
+            for (const auto& hl : helpLines) printf("%s\n", hl.c_str());
+            CloseHandle(g_game);
+            if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
+            return found ? 0 : 1;
+        }
         DcResponse result = {0}; std::string text;
-        bool ok = Send(Utf8(command), result, text);
+        bool ok = Send(utf8Cmd, result, text);
         printf("transport=%u id=%u status=%u ok=%u thread=%u\n", ok, result.id, result.status, result.ok, result.thread);
         fwrite(text.data(), 1, text.size(), stdout); printf("\n"); CloseHandle(g_game);
         if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
@@ -584,8 +769,12 @@ int wmain(int argc, wchar_t** argv) {
             { std::lock_guard<std::mutex> lock(g_display); line = g_edit; ErasePrompt(); Write(L"> " + line + L"\r\n"); g_edit.clear(); g_cursor = 0; ++g_editRevision; Prompt(); }
             if (line.empty()) continue;
             if (history.empty() || history.back() != line) { history.push_back(line); if (history.size() > 128) history.pop_front(); } hist = history.size();
-            if (line == L"/quit") quit = true;
-            else if (line == L"/help") Print(L"[CONSOLE] /filter all|game|error|plugin|function, /clear, /reconnect, /quit; Tab lists/completes command names; Up/Down history; Left/Right/Home/End/Delete edit. No OS shell.");
+            std::string utf8Line = Utf8(line), helpTarget;
+            if (Completion::ParseHelpThis(utf8Line, helpTarget)) {
+                if (!commands.Submit(utf8Line)) Print(L"[CONSOLE] Queue busy; help query not accepted.");
+            }
+            else if (line == L"/quit") quit = true;
+            else if (line == L"/help") Print(L"[CONSOLE] /filter all|game|error|plugin|function, /clear, /reconnect, /quit; <cmd> -help_this inspects any command; Tab completes names; Up/Down history; Left/Right/Home/End/Delete edit.");
             else if (line == L"/reconnect") { if (!commands.Submit("/reconnect")) Print(L"[CONSOLE] Queue busy; reconnect not accepted."); }
             else if (line == L"/clear") {
                 std::lock_guard<std::mutex> lock(g_display); CONSOLE_SCREEN_BUFFER_INFO info; GetConsoleScreenBufferInfo(g_out, &info); DWORD w; COORD zero = {0,0};
@@ -595,7 +784,7 @@ int wmain(int argc, wchar_t** argv) {
                 if (filter < 0) Print(L"[CONSOLE] Unknown filter."); else { g_filter = filter; Print(L"[CONSOLE] Filter=" + f); }
             } else if (line[0] == L'/') Print(L"[CONSOLE] Unknown local action; /help.");
             else {
-                if (!commands.Submit(Utf8(line))) Print(L"[CONSOLE] Queue busy; command not accepted.");
+                if (!commands.Submit(utf8Line)) Print(L"[CONSOLE] Queue busy; command not accepted.");
                 else Print(L"[CONSOLE] Request queued; input remains active.");
             }
             continue;
