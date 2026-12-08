@@ -3,11 +3,22 @@
 #include <stdint.h>
 #include "native_memory.h"
 
+static volatile LONG64 g_nativeMemCalls = 0;
+
+long long NativeMemory_GetCallCount(void) {
+    return (long long)InterlockedCompareExchange64(&g_nativeMemCalls, 0, 0);
+}
+
+void NativeMemory_ResetCallCount(void) {
+    InterlockedExchange64(&g_nativeMemCalls, 0);
+}
+
 int NativeMemory_IsReadable(const void* p, size_t n) {
     MEMORY_BASIC_INFORMATION mbi;
     uintptr_t end;
     DWORD readable;
 
+    InterlockedIncrement64(&g_nativeMemCalls);
     if (p == NULL) return 0;
     if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return 0;
     if (mbi.State != MEM_COMMIT) return 0;

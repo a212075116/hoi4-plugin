@@ -83,6 +83,9 @@
     <ClCompile Include="platform\plugin_host.c" />
     <ClCompile Include="platform\world_read.c" />
     <ClCompile Include="platform\defines_runtime.cpp" />
+    <ClCompile Include="platform\perf_allocator.cpp" />
+    <ClCompile Include="platform\perf_async_log.cpp" />
+    <ClCompile Include="platform\perf_optimizer.cpp" />
     <ClCompile Include="platform\builtin_extensions.c" />
   </ItemGroup>
   <ItemGroup>
@@ -124,6 +127,9 @@
     <ClInclude Include="platform\plugin_host.h" />
     <ClInclude Include="platform\world_read.h" />
     <ClInclude Include="platform\defines_runtime.h" />
+    <ClInclude Include="platform\perf_allocator.h" />
+    <ClInclude Include="platform\perf_async_log.h" />
+    <ClInclude Include="platform\perf_optimizer.h" />
     <ClInclude Include="platform\builtin_extensions.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_compat.h" />
     <ClInclude Include="SDK_RVA\achievement\achievement_probe.h" />

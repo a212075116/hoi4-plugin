@@ -106,7 +106,7 @@ static int Var64_LangResolveSlotValue(void* ctx, const char* name, long long* ou
     n = strlen(name);
     if (n == 0 || n > VAR64_NAME_LIMIT) return 0;
     vtable = *(void**)ctx;
-    if (!ConsoleCmd_IsReadable(vtable, 0x40)) return 0;
+    if (!Var64_PtrOk(vtable)) return 0;
 
     memset(nameField, 0, sizeof(nameField));
     if (n <= VAR64_SSO_LIMIT) {
@@ -129,11 +129,9 @@ static void Var64_LangAppendText(void* out, const char* text, int len)
     CmdString* field = (CmdString*)out;
     unsigned char* img;
 
-    if (field == NULL || text == NULL || len <= 0) return;
-    if (!ConsoleCmd_IsReadable(field, 32)) return;
+    if (!Var64_PtrOk(field)) return;
     img = Var64_Image();
     if (img == NULL) return;
-    if (!ConsoleCmd_IsReadable(img + RVA_STRING_APPEND, 16)) return;
     ((Var64StringAppendFn)(img + RVA_STRING_APPEND))((void**)field, text, (size_t)len);
 }
 

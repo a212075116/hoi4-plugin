@@ -99,6 +99,12 @@ static unsigned int Var64_Fnv1a(const char* s)
     return h;
 }
 
+static __forceinline int Var64_PtrOk(const void* p)
+{
+    uintptr_t a = (uintptr_t)p;
+    return a >= 0x10000ULL && a <= 0x00007FFFFFFEFFFFULL;
+}
+
 static int Var64_LookupInScope(void* scope, const char* name, long long* out)
 {
     unsigned char* tbl;
@@ -108,46 +114,47 @@ static int Var64_LookupInScope(void* scope, const char* name, long long* out)
     unsigned char* namep;
     unsigned long long cap;
     unsigned long long size;
+    size_t nameLen;
     unsigned int h;
     int mask;
     int count;
     int i;
 
-    if (scope == NULL || name == NULL) return 0;
+    if (!Var64_PtrOk(scope) || name == NULL) return 0;
     tbl = (unsigned char*)scope + 16;
-    if (!ConsoleCmd_IsReadable(tbl + 24, 4)) return 0;
     buckets = *(unsigned char**)(tbl + 8);
     mask = *(int*)(tbl + 20);
-    if (buckets == NULL) return 0;
+    if (!Var64_PtrOk(buckets)) return 0;
     if (mask <= 0 || mask > 0x100000) return 0;
-    if (!ConsoleCmd_IsReadable(buckets, 48)) return 0;
 
     h = Var64_Fnv1a(name);
     bucket = buckets + 48 * (h & (unsigned int)mask);
-    if (!ConsoleCmd_IsReadable(bucket, 48)) return 0;
-    for (i = 0; i < 255; ++i) {
+    count = (int)*(unsigned char*)(bucket + 4);
+    if (count <= 0) return 0;
+    nameLen = strlen(name);
+    for (i = 0; i < count && i < 255; ++i) {
         node = bucket + 48 * i;
-        if (!ConsoleCmd_IsReadable(node, 48)) return 0;
-        count = (int)*(unsigned char*)(node + 4);
-        if (count <= i) return 0;
         if (*(int*)node != (int)h) continue;
         cap = *(unsigned long long*)(node + 32);
         size = *(unsigned long long*)(node + 24);
-        if (size == 0 || size > 250) continue;
+        if (size != (unsigned long long)nameLen || size == 0 || size > 250) continue;
         namep = (cap <= 15) ? (node + 8) : *(unsigned char**)(node + 8);
-        if (namep == NULL) continue;
-        if (!ConsoleCmd_IsReadable(namep, (unsigned long long)size)) continue;
-        if ((unsigned long long)strlen(name) != size) continue;
-        if (memcmp(namep, name, (size_t)size) != 0) continue;
+        if (!Var64_PtrOk(namep)) continue;
+        if (memcmp(namep, name, nameLen) != 0) continue;
         if (out != NULL) *out = *(long long*)(node + 40);
         return 1;
     }
     return 0;
 }
 
+static unsigned char* g_var64ImgCache = NULL;
+
 static unsigned char* Var64_Image(void)
 {
-    return NativeAdapter_GroupReady(NG_VAR64) ? (unsigned char*)GetModuleHandleA(NULL) : NULL;
+    if (g_var64ImgCache != NULL) return g_var64ImgCache;
+    if (!NativeAdapter_GroupReady(NG_VAR64)) return NULL;
+    g_var64ImgCache = (unsigned char*)GetModuleHandleA(NULL);
+    return g_var64ImgCache;
 }
 
 #define VAR64_MARK_GAP     7u
@@ -158,7 +165,7 @@ static void* __fastcall Var64_ClearedFactory(void)
 {
     void* inst = g_var64OrigFactory != NULL ? g_var64OrigFactory() : NULL;
 
-    if (inst != NULL && VAR64_MARK_OFF != 0 && ConsoleCmd_IsReadable((unsigned char*)inst + VAR64_MARK_OFF, VAR64_MARK_GAP)) {
+    if (Var64_PtrOk(inst) && VAR64_MARK_OFF != 0) {
         memset((unsigned char*)inst + VAR64_MARK_OFF, 0, VAR64_MARK_GAP);
     }
     return inst;
@@ -244,21 +251,18 @@ static int Var64_ResolveGameVariableEx(void* self, void* ctx, long long* outValu
     unsigned char* img = Var64_Image();
     unsigned char* p = (unsigned char*)self;
 
-    if (img == NULL || p == NULL || nameBuf == NULL || nameBufSize < 40) return 0;
-    if (!ConsoleCmd_IsReadable(p + VAR64_SUBOBJ_OFF + VAR64_PARAM_SELECTOR_A, 8)
-        || !ConsoleCmd_IsReadable(p + VAR64_SUBOBJ_OFF + VAR64_PARAM_SELECTOR, 8)) return 0;
+    if (img == NULL || !Var64_PtrOk(p) || nameBuf == NULL || nameBufSize < 40) return 0;
     if (*(void**)(p + VAR64_SUBOBJ_OFF + VAR64_PARAM_SELECTOR_A) != NULL || *(void**)(p + VAR64_SUBOBJ_OFF + VAR64_PARAM_SELECTOR) != NULL) {
         Plugin_Log("[var64] indexed/compound target unsupported; no split write");
         return 0;
     }
-    if (!ConsoleCmd_IsReadable(p + VAR64_NAME_OFF, 32)) return 0;
 
     if (!Var64_CopyTargetName(p + VAR64_NAME_OFF, nameBuf, nameBufSize, VAR64_NAME_BYTES_ONLY)) return 0;
 
     if (outValue != NULL) {
         *outValue = 0;
         if (!Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, outValue)) {
-            if (NativeAdapter_RegistryReady() && ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) {
+            if (NativeAdapter_RegistryReady()) {
                 ((Var64GetParamFn)(img + NativeAdapter_RegistryRva(NS_PARAM_GET)))((void*)(p + VAR64_PARAM_SECOND), outValue, ctx, 0,
                                                                (void*)(long long)keepFraction);
             }
@@ -266,10 +270,9 @@ static int Var64_ResolveGameVariableEx(void* self, void* ctx, long long* outValu
     }
     if (outAddr != NULL) {
         *outAddr = NULL;
-        if (!ConsoleCmd_IsReadable(img + RVA_VAR_LOOKUP, 16)) return 0;
         *outAddr = (unsigned char*)((Var64LookupFn)(img + RVA_VAR_LOOKUP))
                        ((void*)(p + VAR64_SUBOBJ_OFF), ctx, NULL);
-        if (*outAddr == NULL || !ConsoleCmd_IsReadable(*outAddr, 8)) return 0;
+        if (!Var64_PtrOk(*outAddr)) return 0;
     }
     return 1;
 }
@@ -330,7 +333,7 @@ static unsigned char* Var64_ResolveAddressByNameAt(void* self, void* ctx, unsign
     n = strlen(name);
     if (n == 0 || n > VAR64_NAME_LIMIT) return NULL;
     nm = p + paramOff + VAR64_PARAM_TEXT;
-    if (!ConsoleCmd_IsReadable(nm, 32)) return NULL;
+    if (!Var64_PtrOk(nm)) return NULL;
     memcpy(saved, nm, sizeof(saved));
     if (n <= VAR64_SSO_LIMIT) {
         memcpy(nm, name, n + 1);
@@ -345,13 +348,10 @@ static unsigned char* Var64_ResolveAddressByNameAt(void* self, void* ctx, unsign
         *(unsigned long long*)(nm + 24) = (unsigned long long)127;
     }
     *(unsigned long long*)(nm + 16) = (unsigned long long)n;
-    addr = NULL;
-    if (ConsoleCmd_IsReadable(img + RVA_VAR_LOOKUP, 16)) {
-        addr = (unsigned char*)((Var64LookupFn)(img + RVA_VAR_LOOKUP))
-                   ((void*)(p + paramOff), ctx, NULL);
-    }
+    addr = (unsigned char*)((Var64LookupFn)(img + RVA_VAR_LOOKUP))
+               ((void*)(p + paramOff), ctx, NULL);
     memcpy(nm, saved, sizeof(saved));
-    if (addr == NULL || !ConsoleCmd_IsReadable(addr, 8)) return NULL;
+    if (!Var64_PtrOk(addr)) return NULL;
     return addr;
 }
 
@@ -563,13 +563,12 @@ static void Var64_ClearHighPartAfterVanillaSet(void* self, void* ctx)
     char fracName[48];
     unsigned long long k;
 
-    if (p == NULL) return;
-    if (!ConsoleCmd_IsReadable(p + VAR64_NAME_OFF, 32)) return;
+    if (!Var64_PtrOk(p)) return;
     size = *(unsigned long long*)(p + VAR64_NAME_OFF + 16);
     cap = *(unsigned long long*)(p + VAR64_NAME_OFF + 24);
     if (size == 0 || size > VAR64_MAIN_NAME_LIMIT) return;
     src = (cap <= 15) ? (p + VAR64_NAME_OFF) : *(unsigned char**)(p + VAR64_NAME_OFF);
-    if (src == NULL || !ConsoleCmd_IsReadable(src, size)) return;
+    if (!Var64_PtrOk(src)) return;
     for (k = 0; k < size; ++k) name[k] = (char)src[k];
     name[size] = 0;
 
@@ -692,8 +691,7 @@ static int Var64_HasFracComponent(void* self, void* ctx, const char* name)
 
     if (!Var64_MakeFracPartName(name, fracName, sizeof(fracName))) return 0;
     addr = Var64_ResolveAddressByName(self, ctx, fracName);
-    if (addr == NULL) return 0;
-    if (!ConsoleCmd_IsReadable(addr, 8)) return 0;
+    if (!Var64_PtrOk(addr)) return 0;
     slot = *(long long*)addr;
     if (slot < 100000LL * VAR64_SLOT_SCALE) return 0;
     if (slot >= 200000LL * VAR64_SLOT_SCALE) return 0;
@@ -716,12 +714,9 @@ static int Var64_ReadNameAt(void* self, unsigned int paramOff, char* nameBuf, un
 {
     unsigned char* p = (unsigned char*)self;
 
-    if (p == NULL || nameBuf == NULL || nameBufSize < 40 || VAR64_PARAM_TEXT == 0) return 0;
-    if (!ConsoleCmd_IsReadable(p + paramOff + VAR64_PARAM_SELECTOR_A, 8)
-        || !ConsoleCmd_IsReadable(p + paramOff + VAR64_PARAM_SELECTOR, 8)
-        || *(void**)(p + paramOff + VAR64_PARAM_SELECTOR_A) != NULL
+    if (!Var64_PtrOk(p) || nameBuf == NULL || nameBufSize < 40 || VAR64_PARAM_TEXT == 0) return 0;
+    if (*(void**)(p + paramOff + VAR64_PARAM_SELECTOR_A) != NULL
         || *(void**)(p + paramOff + VAR64_PARAM_SELECTOR) != NULL) return 0;
-    if (!ConsoleCmd_IsReadable(p + paramOff + VAR64_PARAM_TEXT, 32)) return 0;
     if (!Var64_CopyTargetName(p + paramOff + VAR64_PARAM_TEXT, nameBuf, nameBufSize, VAR64_NAME_WITH_TERMINATOR)) return 0;
     return 1;
 }
@@ -738,8 +733,7 @@ static void* Var64_ContainerAt(void* self, void* ctx, unsigned int offset)
     unsigned char* img = Var64_Image();
     int a = 0, b = 0;
     void* extra[6] = {0};
-    if (img == NULL || self == NULL || ctx == NULL) return NULL;
-    if (!ConsoleCmd_IsReadable(img + RVA_VAR_CONTAINER, 16)) return NULL;
+    if (img == NULL || !Var64_PtrOk(self) || !Var64_PtrOk(ctx)) return NULL;
     return ((Var64ContainerFn)(img + RVA_VAR_CONTAINER))((unsigned char*)self + offset, ctx,
             &a, &b, &extra[0], &extra[1], &extra[2], &extra[3], &extra[4], &extra[5]);
 }
@@ -776,7 +770,6 @@ static void* Var64_TempContainer(void)
     unsigned char* img = Var64_Image();
     typedef void* (__fastcall *TempFn)(void);
     if (img == NULL || !NativeAdapter_RegistryReady()) return NULL;
-    if (!ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_TEMPORARY), 16)) return NULL;
     return ((TempFn)(img + NativeAdapter_RegistryRva(NS_TEMPORARY)))();
 }
 
@@ -789,7 +782,7 @@ static int Var64_IsOutOfInt32Range(long long raw)
 static int Var64_IsVariantParam0(void* self)
 {
     unsigned char* p = (unsigned char*)self;
-    if (p == NULL || !ConsoleCmd_IsReadable(p + VAR64_VARIANT_TAG_OFF, 1)) return 0;
+    if (!Var64_PtrOk(p)) return 0;
     return *(unsigned char*)(p + VAR64_VARIANT_TAG_OFF) == 0;
 }
 
@@ -888,7 +881,7 @@ static int Var64_ReadOperandLiteralAt(void* self, unsigned int paramOff, long lo
 
     if (out == NULL) return 0;
     *out = 0;
-    if (VAR64_PARAM_VALUE == 0 || !ConsoleCmd_IsReadable(pd, 10) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_VALUE, 8)) return 0;
+    if (VAR64_PARAM_VALUE == 0 || !Var64_PtrOk(self)) return 0;
     if (*(unsigned char*)(pd + 9) == 0) return 0;
     *out = *(long long*)(pd + VAR64_PARAM_VALUE);
     return 1;
@@ -909,18 +902,15 @@ static int Var64_ReadOperandNameAt(void* self, unsigned int paramOff,
 
     if (out == NULL || outSize < 8) return 0;
     out[0] = 0;
-    if (VAR64_PARAM_TEXT == 0 || !ConsoleCmd_IsReadable(pd, 16) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_TEXT, 32)
-        || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR_A, 8) || !ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR, 8)
-        || *(void**)(pd + VAR64_PARAM_SELECTOR_A) != NULL || *(void**)(pd + VAR64_PARAM_SELECTOR) != NULL) return 0;
-    if (VAR64_PARAM_SELECTOR_B != 0
-        && (!ConsoleCmd_IsReadable(pd + VAR64_PARAM_SELECTOR_B, 8)
-            || *(void**)(pd + VAR64_PARAM_SELECTOR_B) != NULL)) return 0;
+    if (VAR64_PARAM_TEXT == 0 || !Var64_PtrOk(self)) return 0;
     if (!pd[8] || pd[9] || pd[10] || pd[11]) return 0;
+    if (*(void**)(pd + VAR64_PARAM_SELECTOR_A) != NULL || *(void**)(pd + VAR64_PARAM_SELECTOR) != NULL) return 0;
+    if (VAR64_PARAM_SELECTOR_B != 0 && *(void**)(pd + VAR64_PARAM_SELECTOR_B) != NULL) return 0;
     size = *(unsigned long long*)(pd + VAR64_PARAM_TEXT + 16);
     cap = *(unsigned long long*)(pd + VAR64_PARAM_TEXT + 24);
     if (size == 0 || size >= outSize) return 0;
     src = (cap <= 15) ? (pd + VAR64_PARAM_TEXT) : *(unsigned char**)(pd + VAR64_PARAM_TEXT);
-    if (src == NULL || !ConsoleCmd_IsReadable(src, size + 1)) return 0;
+    if (!Var64_PtrOk(src)) return 0;
     memcpy(out, src, (size_t)size);
     out[size] = 0;
     return 1;
@@ -940,9 +930,8 @@ static int Var64_ReadStoredOperandAt(void* self, void* ctx, unsigned int offset,
     int hasScopePrefix;
     void* temp;
 
-    if (self == NULL || ctx == NULL) return 0;
+    if (!Var64_PtrOk(self) || !Var64_PtrOk(ctx)) return 0;
     pd = (unsigned char*)self + offset;
-    if (!ConsoleCmd_IsReadable(pd, 208)) return 0;
     if (!Var64_ReadOperandNameAt(self, offset, name, sizeof(name))) return 0;
     explicitTemp = pd[14] != 0;
     hasScopePrefix = (flagsOff != 0 && *(int*)(pd + flagsOff) != 0);
@@ -1228,7 +1217,7 @@ static long long __fastcall Var64_RoundDetour(void* self, void* ctx)
     if (!Var64_ReadNameOnly(self, name, sizeof(name))) goto vanilla;
     if (!Var64_IsStored64(self, ctx, name) && Var64_FindDebt(self, ctx, name) == NULL) goto vanilla;
     addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL);
-    if (addr == NULL || !ConsoleCmd_IsReadable(addr, 8)) goto vanilla;
+    if (!Var64_PtrOk(addr)) goto vanilla;
 
     curRaw = Var64_ReadTrueRaw(self, ctx, name, addr);
     vInt = curRaw / VAR64_FRAC_SCALE;
@@ -1272,7 +1261,7 @@ static long long __fastcall Var64_ModuloDetour(void* self, void* ctx)
     if (!targetIs64 && !modIs64 && !modBigLit) goto vanilla;
 
     addr = ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_MOD_TARGET_OFF, ctx, NULL);
-    if (addr == NULL || !ConsoleCmd_IsReadable(addr, 8)) goto vanilla;
+    if (!Var64_PtrOk(addr)) goto vanilla;
     if (!targetIs64) curRaw = *(long long*)addr;
     if (!modIs64 && !modBigLit) {
         if (!Var64_ReadParamValue(self, ctx, VAR64_MOD_VALUE_OFF, VAR64_MOD_VALUE_OFF + 8u, &modRaw)) goto vanilla;
@@ -1337,11 +1326,10 @@ static int Var64_ReadParamValue(void* self, void* ctx, unsigned int valueOff,
     unsigned char* img = Var64_Image();
     unsigned char* p = (unsigned char*)self;
 
-    if (out == NULL || img == NULL || p == NULL) return 0;
+    if (out == NULL || img == NULL || !Var64_PtrOk(p)) return 0;
     *out = 0;
-    if (!ConsoleCmd_IsReadable(p + flagOff, 1)) return 0;
     if (*(unsigned char*)(p + flagOff) == 0) return 0;
-    if (!NativeAdapter_RegistryReady() || !ConsoleCmd_IsReadable(img + NativeAdapter_RegistryRva(NS_PARAM_GET), 16)) return 0;
+    if (!NativeAdapter_RegistryReady()) return 0;
     ((Var64GetParamFn)(img + NativeAdapter_RegistryRva(NS_PARAM_GET)))((void*)(p + valueOff), out, ctx, 0, (void*)0);
     return 1;
 }
@@ -1399,7 +1387,7 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
     int haveName;
     long long rhs64 = 0;
 
-    if (self != NULL && ConsoleCmd_IsReadable((unsigned char*)self + VAR64_MARK_OFF, 7)) {
+    if (Var64_PtrOk(self)) {
         mark = *(unsigned int*)((unsigned char*)self + VAR64_MARK_OFF);
     }
     if (mark == VAR64_MARK_SET) return Var64_DoSetVariable64(self, ctx);
@@ -1416,10 +1404,10 @@ static long long __fastcall Var64_GameSyntaxDetour(void* self, void* ctx)
         && (Var64_ReadStoredOperandAt(self, ctx, VAR64_PARAM_SECOND, &rhs64)
             || (Var64_ReadOperandLiteral(self, &rhs64) && Var64_IsOutOfInt32Range(rhs64)))) {
         unsigned char* img = Var64_Image();
-        unsigned char* addr = (img != NULL && ConsoleCmd_IsReadable(img + RVA_VAR_LOOKUP, 16))
+        unsigned char* addr = (img != NULL)
             ? ((Var64LookupFn)(img + RVA_VAR_LOOKUP))((unsigned char*)self + VAR64_SUBOBJ_OFF, ctx, NULL)
             : NULL;
-        if (addr != NULL && ConsoleCmd_IsReadable(addr, 8)) {
+        if (Var64_PtrOk(addr)) {
             long long vInt = rhs64 / VAR64_FRAC_SCALE;
             if (vInt >= VAR64_INT32_MIN && vInt <= VAR64_INT32_MAX) {
                 *(long long*)addr = rhs64;

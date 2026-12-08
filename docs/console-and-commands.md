@@ -93,6 +93,42 @@ All commands below are registered into the standard HOI4 console (and accessible
 | `achievementsource` | `achsource` | *(none)* | Read achievement definition source status |
 | `achievementui` | `achui` | *(none)* | Read achievement frontend UI status |
 
+### Performance Optimizer & Live Profiler
+
+All performance commands work live for A/B testing without modifying gameplay rules, saves, or checksums.
+
+| Command | Alias | Arguments | Description |
+|---|---|---|---|
+| `perf_status` | `pstat` | *(none)* | Show detected CPU topology, active affinity mask, timer resolution, allocator, and optimizer hook status |
+| `perf_report` | `prep` | `[reset]` | Show Hourly/Daily/Weekly/Monthly tick timing breakdown and `days/sec` throughput (`reset` clears counters) |
+| `perf_sample` | `psamp` | `[0\|1..30]` | Run a 1000Hz main-thread callstack hotspot sample (`1..30` seconds) or print the last report (`0`) |
+| `perf_affinity` | `paff` | `<auto\|all\|ccd0\|ccd1\|vcache\|pcores>` | Switch process CPU affinity policy live |
+| `perf_timer` | `ptimer` | `<on\|off>` | Toggle Windows 1 ms timer resolution live |
+| `perf_priority` | `pprio` | `<normal\|above_normal>` | Switch process priority class live |
+| `perf_alloc` | `palloc` | `<on\|off>` | Toggle lock-free per-thread small-object slab allocator live |
+| `perf_worker_spin` | `pwspin` | `<0\|50..2000>` | Set adaptive worker micro-spin duration in microseconds (`0` disables spinning) |
+| `perf_speed5_uncap` | `puncap` | `<on\|off>` | Toggle Speed-5 refresh-rate sleep bypass (pause, menus, and Speed 1–4 keep normal caps) |
+| `perf_speed5_vsync` | `pvsync` | `<on\|off>` | Toggle Speed-5 DXGI VSync bypass (pause, menus, and Speed 1–4 keep normal VSync) |
+| `perf_async_log` | `palog` | `<on\|off>` | Toggle async background buffering for game log writes (flushes synchronously on close/exit) |
+| `perf_main_unpin` | `punpin` | `<on\|off>` | Rescue the main thread off E-cores or non-V-Cache CCD on asymmetric CPUs |
+| `perf_render_pace` | `prpace` | `<0\|5..60>` | Optional Speed-5 hands-off render FPS cap (`0` = off by default; instantly restores full FPS on mouse/key input, pause, or Speed 1–4) |
+
+#### Performance Launch Options (Steam / Shortcut)
+
+| Launch Option | Effect |
+|---|---|
+| `-no_perf` | Disable all performance optimizations at startup (revert to stock behavior) |
+| `-no_perf_workers` / `-perf_workers=<N>` | Disable physical-core worker alignment or override worker thread count |
+| `-no_perf_alloc` | Disable the lock-free per-thread slab allocator |
+| `-no_speed5_uncap` | Keep vanilla refresh-rate frame-cap sleep during Speed 5 |
+| `-no_speed5_vsync` | Keep vanilla VSync during Speed 5 |
+| `-no_async_log` | Disable async background log file buffering |
+| `-no_sparse_fix` | Disable the late-game O(1) sparse-set fast-path |
+| `-no_main_unpin` | Disable asymmetric CPU main-thread core rescue |
+| `-perf_render_pace=<FPS>` | Start with optional Speed-5 hands-off render pacing (`5..60`, default `0`) |
+| `-perf_worker_spin=<us>` | Override worker micro-spin in microseconds (`0` or `50..2000`) |
+| `-perf_affinity=<mode>` | Override startup affinity policy (`auto\|all\|ccd0\|ccd1\|vcache\|pcores`) |
+
 ### Crash Reporter Diagnostics (Dev Builds Only)
 
 > Disabled in default `Release` builds; only registered in `Debug` or when compiled with `HOI4_PLUGIN_ENABLE_DEV_TOOLS`.

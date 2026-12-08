@@ -95,6 +95,9 @@ static void PLog(const char* fmt, ...) {
 
 static BYTE* g_image = NULL;
 static unsigned long g_crt_rva = 0;
+static unsigned long g_rt_rva = 0;
+static int g_rt_enabled = 0;
+static int g_workers_override = 0;
 
 struct FuncRange { unsigned long begin, end; };
 
@@ -166,6 +169,183 @@ static bool DecodeIndexTest(const BYTE* code, unsigned long rva, unsigned long* 
         return true;
     }
     return false;
+}
+
+static bool CmdHasTokenICase(const char* cmd, const char* tok) {
+    size_t tlen;
+    if (!cmd || !tok || !tok[0]) return false;
+    tlen = strlen(tok);
+    for (const char* p = cmd; *p; ++p) {
+        if (_strnicmp(p, tok, tlen) == 0) {
+            bool lOk = (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"');
+            char rc = p[tlen];
+            bool rOk = (rc == '\0' || rc == ' ' || rc == '\t' || rc == '"');
+            if (lOk && rOk) return true;
+        }
+    }
+    return false;
+}
+
+static int CmdReadIntArg(const char* cmd, const char* prefix) {
+    size_t plen;
+    if (!cmd || !prefix) return 0;
+    plen = strlen(prefix);
+    for (const char* p = cmd; *p; ++p) {
+        if (_strnicmp(p, prefix, plen) == 0) {
+            if (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '"') {
+                return atoi(p + plen);
+            }
+        }
+    }
+    return 0;
+}
+
+static void DetectCoreCounts(int* outPhysical, int* outLogical) {
+    DWORD needed = 0;
+    int phys = 0;
+    int logi = 0;
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    logi = (int)si.dwNumberOfProcessors;
+
+    if (!GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &needed) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER && needed > 0) {
+        std::vector<BYTE> buf(needed);
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore,
+            (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)buf.data(), &needed)) {
+            size_t off = 0;
+            while (off + 8 <= needed) {
+                const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* info =
+                    (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data() + off);
+                if (info->Size < 8 || off + info->Size > needed) break;
+                if (info->Relationship == RelationProcessorCore) ++phys;
+                off += info->Size;
+            }
+        }
+    }
+    if (phys <= 0) phys = logi;
+    if (outPhysical) *outPhysical = phys;
+    if (outLogical) *outLogical = logi;
+}
+
+static void EarlyPerfBootstrap(HMODULE main_module) {
+    char exePath[MAX_PATH];
+    const char* exeName;
+    const char* cmd;
+    int physCores = 0;
+    int logiCores = 0;
+    BYTE* base = (BYTE*)main_module;
+    const IMAGE_DOS_HEADER* dos;
+    const IMAGE_NT_HEADERS* nt;
+    const IMAGE_SECTION_HEADER* sec;
+    const IMAGE_SECTION_HEADER* textSec = NULL;
+    const IMAGE_SECTION_HEADER* rdataSec = NULL;
+    unsigned i;
+
+    if (!base) return;
+    if (GetModuleFileNameA(NULL, exePath, MAX_PATH) == 0) return;
+    exeName = strrchr(exePath, '\\');
+    exeName = exeName ? exeName + 1 : exePath;
+    if (_stricmp(exeName, "hoi4.exe") != 0) return;
+
+    dos = (const IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    nt = (const IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64) return;
+
+    sec = IMAGE_FIRST_SECTION(nt);
+    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        if (memcmp(sec->Name, ".text", 5) == 0) textSec = sec;
+        if (memcmp(sec->Name, ".rdata", 6) == 0) rdataSec = sec;
+    }
+    if (!textSec || !rdataSec) return;
+
+    cmd = GetCommandLineA();
+    DetectCoreCounts(&physCores, &logiCores);
+
+    if (CmdHasTokenICase(cmd, "-perf_render_thread") &&
+        !CmdHasTokenICase(cmd, "-no_perf") && !CmdHasTokenICase(cmd, "--no_perf") &&
+        !CmdHasTokenICase(cmd, "-no_render_thread") && physCores >= 4) {
+        unsigned long rdStart = rdataSec->VirtualAddress;
+        unsigned long rdSize = rdataSec->Misc.VirtualSize ? rdataSec->Misc.VirtualSize : rdataSec->SizeOfRawData;
+        const BYTE* rd = base + rdStart;
+        const char* needle = "render_thread";
+        size_t nlen = 13;
+        unsigned long strRva = 0;
+        for (unsigned long p = 1; p + nlen + 1 < rdSize; ++p) {
+            if (rd[p - 1] == 0 && rd[p] == 'r' && rd[p + nlen] == 0 && memcmp(rd + p, needle, nlen) == 0) {
+                strRva = rdStart + p;
+                break;
+            }
+        }
+        if (strRva != 0) {
+            unsigned long txStart = textSec->VirtualAddress;
+            unsigned long txSize = textSec->Misc.VirtualSize ? textSec->Misc.VirtualSize : textSec->SizeOfRawData;
+            const BYTE* tx = base + txStart;
+            for (unsigned long p = 0; p + 44 < txSize; ++p) {
+                if ((tx[p] == 0x48 || tx[p] == 0x4C) && tx[p + 1] == 0x8D && (tx[p + 2] & 0xC7) == 0x05) {
+                    int disp = 0;
+                    memcpy(&disp, tx + p + 3, 4);
+                    if (txStart + p + 7 + (unsigned long)disp == strRva) {
+                        for (unsigned long k = 7; k <= 36; ++k) {
+                            if (tx[p + k] == 0xC6 && tx[p + k + 1] == 0x05 && tx[p + k + 6] == 0x01) {
+                                int gdisp = 0;
+                                memcpy(&gdisp, tx + p + k + 2, 4);
+                                unsigned long grva = txStart + p + k + 7 + (unsigned long)gdisp;
+                                bool writable = false;
+                                if (FindSection(base, grva, 1, &writable) != NULL && writable) {
+                                    base[grva] = 1;
+                                    g_rt_rva = grva;
+                                    g_rt_enabled = 1;
+                                }
+                                break;
+                            }
+                        }
+                        if (g_rt_enabled) break;
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        int wantWorkers = CmdReadIntArg(cmd, "-perf_workers=");
+        if (wantWorkers <= 0 &&
+            !CmdHasTokenICase(cmd, "-no_perf") && !CmdHasTokenICase(cmd, "--no_perf") &&
+            !CmdHasTokenICase(cmd, "-no_perf_workers") &&
+            logiCores > physCores && physCores >= 8) {
+            wantWorkers = physCores;
+        }
+        if (wantWorkers >= 4 && wantWorkers <= 64) {
+            static const BYTE kSig[] = {0xB9, 0x04, 0x00, 0x00, 0x00, 0x3B, 0xC1, 0x0F, 0x42, 0xC1};
+            unsigned long txStart = textSec->VirtualAddress;
+            unsigned long txSize = textSec->Misc.VirtualSize ? textSec->Misc.VirtualSize : textSec->SizeOfRawData;
+            BYTE* tx = base + txStart;
+            unsigned long hit = 0;
+            int matches = 0;
+            for (unsigned long p = 9; p + sizeof(kSig) < txSize; ++p) {
+                if (memcmp(tx + p, kSig, sizeof(kSig)) == 0 &&
+                    tx[p - 9] == 0x48 && tx[p - 8] == 0x83 && tx[p - 7] == 0xEC && tx[p - 6] == 0x28 && tx[p - 5] == 0xE8) {
+                    hit = p - 9;
+                    ++matches;
+                }
+            }
+            if (matches == 1) {
+                DWORD oldProt = 0;
+                BYTE* fn = tx + hit;
+                if (VirtualProtect(fn, 8, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                    unsigned int v = (unsigned int)wantWorkers;
+                    fn[0] = 0xB8;
+                    memcpy(fn + 1, &v, 4);
+                    fn[5] = 0xC3;
+                    DWORD dummy = 0;
+                    VirtualProtect(fn, 8, oldProt, &dummy);
+                    FlushInstructionCache(GetCurrentProcess(), fn, 8);
+                    g_workers_override = wantWorkers;
+                }
+            }
+        }
+    }
 }
 
 static void CrtProbeLocate(HMODULE main_module) {
@@ -473,6 +653,12 @@ static DWORD WINAPI Worker(void* param) {
         return 0;
     }
 
+    if (g_rt_enabled) {
+        PLog("[carrier] early render_thread=1 applied at %s+0x%lx", exeName, g_rt_rva);
+    }
+    if (g_workers_override > 0) {
+        PLog("[carrier] early perf_workers=%d applied", g_workers_override);
+    }
     uptime = ProcessUptimeMs();
     if (uptime < kDelayMs) {
         PLog("waiting %lu ms before loading (the process is %lu ms old)", kDelayMs - uptime, uptime);
@@ -520,6 +706,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 #else
 
         CrtProbeLocate(GetModuleHandleW(NULL));
+        EarlyPerfBootstrap(GetModuleHandleW(NULL));
         ArmDeferredStart();
     } else if (reason == DLL_THREAD_ATTACH) {
 

@@ -6,6 +6,7 @@
 
 ## 主要功能
 
+- **跨机型引擎性能优化与实时剖析**：零玩法改动的通用底层优化，自动适配 Intel 大小核、AMD 单/双 CCD 及 X3D、笔记本与台式机——包含物理核线程对齐、自适应工作线程微自旋、无锁每线程 Slab 内存分配器、5 速帧率休眠与 DXGI 垂直同步自适应解除（暂停/菜单/1–4 速自动保持原版上限与 VSync）、日志后台异步批量写盘、非对称 CPU 主线程核心营救、后期稀疏集合 O(1) 加速路径、可选 5 速无操作渲染节拍（`perf_render_pace`），以及实时帧耗时与采样剖析命令（`perf_status` / `perf_report` / `perf_sample`）；启动参数添加 `-no_perf` 可一键全部关闭。
 - **子插件宿主平台与单头文件 C SDK（`include/hoi4_plugin_sdk.h`）**：基于稳定版本化 C ABI（`Hoi4HostApiV1`）支持最多 256 个外部子插件与各 4096 槽位自定义指令 / Effect / Trigger，同时支持单值与 `{ var = ... value = ... }` 大括号块语法、异常熔断隔离、`plugins.ini` 开关、实时帧耗时与热点剖析（`prof`），并开放 6 组版本化服务接口（`hoi4.camera.v1`、`hoi4.date.v1`、`hoi4.var64.v1`、`hoi4.world_read.v1`、`hoi4.profiler.v1`、`hoi4.defines.v1`）。
 - **全量 Define 实时热修改与存档持久化**：启动自动索引全部 `common/defines/*.lua` 参数（4,490 项），提供控制台指令（`defines_status` / `search_defines` / `get_define` / `set_define` / `add_define` / `reset_define` / `reset_all_defines` / `export_cold_defines`）、Mod 脚本 Effect/Trigger（`set_define` / `add_to_define` / `reset_define` / `check_define`）及 `hoi4.defines.v1` 接口；自动标注并导出无法热生效/未使用项至 `reports/cold_defines.txt`（`.json`），全部修改自动随 `.hoi4` 存档保存并在读档时自动恢复、开新局自动还原默认值。
 - **64 位脚本数值系统（`variable64` 与 `Array64`）**：提供 64 位标量变量 Effect（7 个）与带日志持久化保护的显式数组（10 个 Effect + 1 个 Trigger），避免脚本大数运算溢出。

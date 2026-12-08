@@ -20,6 +20,7 @@
 #include "../SDK_RVA/variable64/array64_api.h"
 #include "world_read.h"
 #include "defines_runtime.h"
+#include "perf_optimizer.h"
 #include "builtin_extensions.h"
 #endif
 
@@ -2579,6 +2580,7 @@ void PluginHost_Initialize(void)
     RefreshHostIdentity();
 #ifndef HOI4_PLUGIN_HOST_TEST_MODE
     Defines_Initialize();
+    Perf_Initialize();
     BuiltinExtensions_RegisterAll();
 #endif
 
@@ -3000,6 +3002,10 @@ void PluginHost_NotifyGameReady(void)
     g_gameReadyDone = 1;
     g_phase = PH_PHASE_RUNNING;
     ReleaseSRWLockExclusive(&g_hostLock);
+
+#ifndef HOI4_PLUGIN_HOST_TEST_MODE
+    Perf_OnGameReady();
+#endif
 
     for (i = 0; i < PLUGIN_HOST_MAX_PLUGINS; ++i) {
         void (HOI4_CALL *cb)(Hoi4PluginHandle, void*) = NULL;

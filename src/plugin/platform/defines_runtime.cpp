@@ -85,9 +85,13 @@ uint32_t g_frameCounter = 0;
 int g_lastPersistedCount = 0;
 std::string g_defaultReportPath;
 
+int SafePtrRange(const void* p) {
+    uintptr_t a = (uintptr_t)p;
+    return a >= (uintptr_t)0x10000ULL && a < (uintptr_t)0x00007FFFFFFF0000ULL;
+}
+
 int SafeReadMem(const void* src, void* dst, size_t bytes) {
-    if (!src || !dst || bytes == 0 || bytes > 4096) return 0;
-    if (!NativeMemory_IsReadable(src, bytes)) return 0;
+    if (!SafePtrRange(src) || !dst || bytes == 0 || bytes > 4096) return 0;
     __try {
         memcpy(dst, src, bytes);
         return 1;
@@ -97,8 +101,7 @@ int SafeReadMem(const void* src, void* dst, size_t bytes) {
 }
 
 int SafeWriteMem(void* dst, const void* src, size_t bytes) {
-    if (!dst || !src || bytes == 0 || bytes > 4096) return 0;
-    if (!NativeMemory_IsReadable(dst, bytes)) return 0;
+    if (!SafePtrRange(dst) || !src || bytes == 0 || bytes > 4096) return 0;
     __try {
         memcpy(dst, src, bytes);
         return 1;

@@ -10,6 +10,7 @@
 #include "plugin_host.h"
 #ifndef HOI4_PLUGIN_HOST_TEST_MODE
 #include "defines_runtime.h"
+#include "perf_optimizer.h"
 #endif
 #include "../../version.h"
 
@@ -818,6 +819,354 @@ static Hoi4Status HOI4_CALL BuiltinDefinesInit(const Hoi4HostApiV1* host, Hoi4Pl
     t.eval_var = TrgCheckDefine;
     return host->register_trigger(self, &t);
 }
+static Hoi4Status HOI4_CALL CmdPerfStatus(const Hoi4CommandCall* call, void* ud)
+{
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    Perf_FormatStatus(call->reply_buf, call->reply_cap);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfReport(const Hoi4CommandCall* call, void* ud)
+{
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc >= 1 && call->argv && call->argv[0] && _stricmp(call->argv[0], "reset") == 0) {
+        Perf_ResetStats();
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Perf tick counters reset.");
+        return HOI4_OK;
+    }
+    Perf_FormatReport(call->reply_buf, call->reply_cap);
+    return HOI4_OK;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfAffinity(const Hoi4CommandCall* call, void* ud)
+{
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_affinity <auto|all|ccd0|ccd1|vcache|pcores>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    return Perf_SetAffinityMode(call->argv[0], call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfTimer(const Hoi4CommandCall* call, void* ud)
+{
+    int enable = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_timer <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) {
+        enable = 1;
+    } else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) {
+        enable = 0;
+    } else {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_timer <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    return Perf_SetTimerMode(enable, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfPriority(const Hoi4CommandCall* call, void* ud)
+{
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_priority <normal|above_normal>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    return Perf_SetPriorityMode(call->argv[0], call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfAlloc(const Hoi4CommandCall* call, void* ud)
+{
+    int enable = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_alloc <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) {
+        enable = 1;
+    } else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) {
+        enable = 0;
+    } else {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_alloc <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    return Perf_SetAllocMode(enable, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_UNAVAILABLE;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfRenderPace(const Hoi4CommandCall* call, void* ud)
+{
+    int fps;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_render_pace <0|5..60> (0=off, e.g. 15 or 20)");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    fps = atoi(call->argv[0]);
+    return Perf_SetRenderPace(fps, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfWorkerSpin(const Hoi4CommandCall* call, void* ud)
+{
+    int us;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_worker_spin <0|50..2000> (microseconds, 0=off)");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    us = atoi(call->argv[0]);
+    return Perf_SetWorkerSpin(us, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfSpeed5Uncap(const Hoi4CommandCall* call, void* ud)
+{
+    int en = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_speed5_uncap <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) en = 1;
+    else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) en = 0;
+    else { _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_speed5_uncap <on|off>"); return HOI4_ERR_INVALID_ARG; }
+    return Perf_SetSpeed5Uncap(en, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_UNAVAILABLE;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfSpeed5Vsync(const Hoi4CommandCall* call, void* ud)
+{
+    int en = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_speed5_vsync <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) en = 1;
+    else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) en = 0;
+    else { _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_speed5_vsync <on|off>"); return HOI4_ERR_INVALID_ARG; }
+    return Perf_SetSpeed5Vsync(en, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_UNAVAILABLE;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfAsyncLog(const Hoi4CommandCall* call, void* ud)
+{
+    int en = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_async_log <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) en = 1;
+    else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) en = 0;
+    else { _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_async_log <on|off>"); return HOI4_ERR_INVALID_ARG; }
+    return Perf_SetAsyncLog(en, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_UNAVAILABLE;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfMainUnpin(const Hoi4CommandCall* call, void* ud)
+{
+    int en = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc < 1 || !call->argv || !call->argv[0]) {
+        _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_main_unpin <on|off>");
+        return HOI4_ERR_INVALID_ARG;
+    }
+    if (_stricmp(call->argv[0], "on") == 0 || _stricmp(call->argv[0], "1") == 0) en = 1;
+    else if (_stricmp(call->argv[0], "off") == 0 || _stricmp(call->argv[0], "0") == 0) en = 0;
+    else { _snprintf_s(call->reply_buf, call->reply_cap, _TRUNCATE, "Usage: perf_main_unpin <on|off>"); return HOI4_ERR_INVALID_ARG; }
+    return Perf_SetMainUnpin(en, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL CmdPerfSample(const Hoi4CommandCall* call, void* ud)
+{
+    int sec = 0;
+    (void)ud;
+    if (!call || !call->reply_buf || call->reply_cap == 0) return HOI4_ERR_INVALID_ARG;
+    if (call->argc >= 1 && call->argv && call->argv[0]) {
+        sec = atoi(call->argv[0]);
+    }
+    return Perf_RunSampleProfile(sec, call->reply_buf, call->reply_cap) ? HOI4_OK : HOI4_ERR_INVALID_ARG;
+}
+
+static Hoi4Status HOI4_CALL BuiltinPerfInit(const Hoi4HostApiV1* host, Hoi4PluginHandle self, Hoi4PluginManifest* out)
+{
+    Hoi4CommandDesc cmd;
+    Hoi4Status rc;
+
+    if (!host || !out) return HOI4_ERR_INVALID_ARG;
+    out->struct_size = sizeof(Hoi4PluginManifest);
+    out->min_api_version = HOI4_PLUGIN_API_VERSION;
+    out->id = "perf";
+    out->name = "Built-In Performance Profiler & Cross-CPU Scheduler";
+    out->version = HOI4_PLUGIN_VER_STR;
+    out->author = "hoi4-plugin";
+    out->flags = 0u;
+    out->user_data = NULL;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_status";
+    cmd.alias = "pstat";
+    cmd.description = "Show detected CPU topology, active affinity mask, timer resolution, and tick hooks";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfStatus;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_report";
+    cmd.alias = "prep";
+    cmd.description = "Show Hourly/Daily/Weekly/Monthly tick timing breakdown and days/sec throughput (pass reset to clear)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "[reset]";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfReport;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_affinity";
+    cmd.alias = "paff";
+    cmd.description = "Switch CPU affinity policy live (auto|all|ccd0|ccd1|vcache|pcores) for A/B testing";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<auto|all|ccd0|ccd1|vcache|pcores>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfAffinity;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_timer";
+    cmd.alias = "ptimer";
+    cmd.description = "Toggle Windows 1ms timer resolution (on|off) live";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfTimer;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_priority";
+    cmd.alias = "pprio";
+    cmd.description = "Switch process priority class (normal|above_normal) live";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<normal|above_normal>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfPriority;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_alloc";
+    cmd.alias = "palloc";
+    cmd.description = "Toggle lock-free per-thread slab allocator (on|off) live for A/B testing";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfAlloc;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_render_pace";
+    cmd.alias = "prpace";
+    cmd.description = "Pace 3D render FPS during unpaused Speed-5 only (0=off, 5..60, auto full FPS on pause/speed 1-4/input)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<0|5..60>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfRenderPace;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_worker_spin";
+    cmd.alias = "pwspin";
+    cmd.description = "Set adaptive worker thread micro-spin in us (0=off, 50..2000) to eliminate kernel wake stalls";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<0|50..2000>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfWorkerSpin;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_speed5_uncap";
+    cmd.alias = "puncap";
+    cmd.description = "Toggle Speed-5 max_refresh_rate sleep unlimiter (on|off; pause/menus keep normal cap)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfSpeed5Uncap;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_speed5_vsync";
+    cmd.alias = "pvsync";
+    cmd.description = "Toggle Speed-5 DXGI VSync bypass (on|off; rescues 60Hz+VSync monitors; pause/1-4 keep VSync)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfSpeed5Vsync;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_async_log";
+    cmd.alias = "palog";
+    cmd.description = "Toggle async background buffering for game log file writes (on|off; prevents heavy-mod log I/O stalls)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfAsyncLog;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_main_unpin";
+    cmd.alias = "punpin";
+    cmd.description = "Rescue main thread off E-cores or non-V-Cache CCD on asymmetric CPUs (on|off)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "<on|off>";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfMainUnpin;
+    rc = host->register_command(self, &cmd);
+    if (rc != HOI4_OK) return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.struct_size = sizeof(cmd);
+    cmd.name = "perf_sample";
+    cmd.alias = "psamp";
+    cmd.description = "Run a 1000Hz main-thread callstack hotspot profiler (1..30s) or print last report (0)";
+    cmd.arg_count = 1;
+    cmd.arg_names[0] = "[0|1..30]";
+    cmd.flags = HOI4_REG_FLAG_ALLOW_MP;
+    cmd.handler = CmdPerfSample;
+    return host->register_command(self, &cmd);
+}
 #endif
 
 void BuiltinExtensions_RegisterAll(void)
@@ -826,5 +1175,6 @@ void BuiltinExtensions_RegisterAll(void)
     PluginHost_RegisterBuiltin("builtin:world_inspector", BuiltinWorldInspectorInit);
 #ifndef HOI4_PLUGIN_HOST_TEST_MODE
     PluginHost_RegisterBuiltin("builtin:defines", BuiltinDefinesInit);
+    PluginHost_RegisterBuiltin("builtin:perf", BuiltinPerfInit);
 #endif
 }

@@ -156,12 +156,15 @@ static void Execute(Pending* p) {
 }
 
 extern void PluginHost_RecordFrameSample(unsigned long long elapsedUs);
+extern void Perf_FrameEnter(void);
+extern void Perf_FrameExit(unsigned long long elapsedUs);
 
 static long long __fastcall Frame(long long object, char mode) {
     static LARGE_INTEGER s_freq;
     LARGE_INTEGER t0, t1;
     long long r;
     int i, count;
+    Perf_FrameEnter();
     QueryPerformanceCounter(&t0);
     r = g_frame(object, mode);
     QueryPerformanceCounter(&t1);
@@ -171,6 +174,9 @@ static long long __fastcall Frame(long long object, char mode) {
         unsigned long long us = (unsigned long long)(dt / s_freq.QuadPart) * 1000000ULL
             + (unsigned long long)((dt % s_freq.QuadPart) * 1000000LL / s_freq.QuadPart);
         PluginHost_RecordFrameSample(us);
+        Perf_FrameExit(us);
+    } else {
+        Perf_FrameExit(0);
     }
     if (GetCurrentThreadId() != g_thread || g_failed || g_dispatching) return r;
     Defines_TickSync();

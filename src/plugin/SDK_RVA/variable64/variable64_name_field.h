@@ -14,7 +14,8 @@ static int Var64_CopyTargetName(const unsigned char* field, char* out,
     unsigned long long i;
     if (size == 0 || size > VAR64_MAIN_NAME_LIMIT || size >= outSize) return 0;
     source = capacity <= 15 ? field : *(const unsigned char* const*)field;
-    if (source == NULL || !ConsoleCmd_IsReadable(source, size + (mode == VAR64_NAME_WITH_TERMINATOR))) return 0;
+    if ((uintptr_t)source < 0x10000ULL || (uintptr_t)source > 0x00007FFFFFFEFFFFULL) return 0;
+    (void)mode;
     for (i = 0; i < size; ++i) out[i] = (char)source[i];
     out[size] = 0;
     return 1;

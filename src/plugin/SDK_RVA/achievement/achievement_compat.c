@@ -40,34 +40,51 @@ static int NativeGate(const unsigned char* manager) {
     return manager[ACH_FLAG_A3] || (manager[ACH_FLAG_A0 + 1] && manager[ACH_FLAG_A0 + 2] && !g_base[ACH_RVA(NSY_ACH_FLAG_DEBUG)] && !g_base[ACH_RVA(NSY_ACH_FLAG_LOG)]);
 }
 
+static int Ach_PtrOk(const void* p) {
+    ULONG_PTR a = (ULONG_PTR)p;
+    return a >= (ULONG_PTR)0x10000ULL && a < (ULONG_PTR)0x00007FFFFFFF0000ULL;
+}
+
 static int Compatible(unsigned char* manager) {
     unsigned char* console;
     unsigned char** definitions;
+    unsigned char* def0;
     unsigned char* backend;
     unsigned char* context;
     void* network;
     void** table;
-    if (!g_installed || !ConsoleCmd_IsReadable(manager, ACH_MANAGER_SPAN) || manager[ACH_FLAG_A0] || manager[ACH_FLAG_A3] || manager[ACH_FLAG_A4] || *(int*)(manager + ACH_COUNT) <= 0) return 0;
-    definitions = *(unsigned char***)(manager + ACH_DEFINITIONS);
-    if (!ConsoleCmd_IsReadable(definitions, sizeof(void*)) || !ConsoleCmd_IsReadable(definitions[0] + ACH_BACKEND, sizeof(void*))) return 0;
-    backend = *(unsigned char**)(definitions[0] + ACH_BACKEND);
-    if (!ConsoleCmd_IsReadable(backend, 96)) return 0;
-    context = *(unsigned char**)(backend + 16);
-    if (!ConsoleCmd_IsReadable(context, 280) || *(void**)context != g_base + ACH_RVA(NSY_ACH_CONTEXT_VT) || !context[ACH_CONTEXT_READY] || !ConsoleCmd_IsReadable(*(void**)(context + 160), sizeof(void*))) return 0;
-    console = *(unsigned char**)(g_base + ACH_RVA(NSY_CMD_MANAGER));
-    if (!ConsoleCmd_IsReadable(console, 224)) return 0;
-    network = *(void**)(console + ACH_CONSOLE_NETWORK);
-    if (!ConsoleCmd_IsReadable(network, sizeof(void*))) return 0;
-    table = *(void***)network;
-    if (!ConsoleCmd_IsReadable(table, 3 * sizeof(void*)) || !ConsoleCmd_IsReadable(table[2], 1)) return 0;
-    return !((Unary)table[2])(network);
+    if (!g_installed || !Ach_PtrOk(manager)) return 0;
+    __try {
+        if (manager[ACH_FLAG_A0] || manager[ACH_FLAG_A3] || manager[ACH_FLAG_A4] || *(int*)(manager + ACH_COUNT) <= 0) return 0;
+        definitions = *(unsigned char***)(manager + ACH_DEFINITIONS);
+        if (!Ach_PtrOk(definitions)) return 0;
+        def0 = definitions[0];
+        if (!Ach_PtrOk(def0)) return 0;
+        backend = *(unsigned char**)(def0 + ACH_BACKEND);
+        if (!Ach_PtrOk(backend)) return 0;
+        context = *(unsigned char**)(backend + 16);
+        if (!Ach_PtrOk(context) || *(void**)context != g_base + ACH_RVA(NSY_ACH_CONTEXT_VT) || !context[ACH_CONTEXT_READY] || !Ach_PtrOk(*(void**)(context + 160))) return 0;
+        console = *(unsigned char**)(g_base + ACH_RVA(NSY_CMD_MANAGER));
+        if (!Ach_PtrOk(console)) return 0;
+        network = *(void**)(console + ACH_CONSOLE_NETWORK);
+        if (!Ach_PtrOk(network)) return 0;
+        table = *(void***)network;
+        if (!Ach_PtrOk(table) || !Ach_PtrOk(table[2])) return 0;
+        return !((Unary)table[2])(network);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
 }
 
 static int ScopeReady(void* scope) {
     int count;
-    if (!ConsoleCmd_IsReadable(scope, 16)) return 0;
-    count = *(int*)((unsigned char*)scope + 8);
-    return count > 0 && count < 100000 && ConsoleCmd_IsReadable(*(void**)scope, (size_t)count * 16);
+    if (!Ach_PtrOk(scope)) return 0;
+    __try {
+        count = *(int*)((unsigned char*)scope + 8);
+        return count > 0 && count < 100000 && Ach_PtrOk(*(void**)scope);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
 }
 
 static int Completed(unsigned char* achievement) {
