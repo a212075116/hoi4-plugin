@@ -41,12 +41,12 @@
 
 > 游戏版本更新后需同步更新 `<HOI4_ROOT>\hoi4-plugin\bindings\`（或 `<HOI4_ROOT>\hoi4plugins\bindings\`）下的对应 SHA-256 配置。
 
-## 快速安装（使用预编译 `dist/`）
+## 快速安装（预编译 Release）
 
 1. 完全退出《钢铁雄心 IV》（切勿在游戏运行时覆盖 DLL）。
-2. 将 `dist\D3DCOMPILER_47.dll`、`dist\hoi4_mod_plugin.dll`、`dist\hoi4_debug_console.exe` 直接复制到 `<HOI4_ROOT>\`（无需修改或重命名任何原版游戏文件）。
-3. 将 `dist\bindings\` 复制到 `<HOI4_ROOT>\hoi4-plugin\bindings\`（插件优先读取 `hoi4-plugin\bindings\`，若不存在则回退读取 `hoi4plugins\bindings\`）。
-4. 正常启动游戏即可（在 Steam 或快捷方式启动参数中添加 `-out_console` 可随游戏自动弹出外部控制台窗口）；运行期模块状态输出至 `<HOI4_ROOT>\hoi4plugin_function_log.log`，载体与插件日志自动输出至 `<HOI4_ROOT>\reports\mod_loader.log`。
+2. 前往 [GitHub Releases](https://github.com/a212075116/hoi4-plugin/releases/latest) 下载 `hoi4-plugin-v<version>-win64.zip`，直接解压到游戏根目录 `<HOI4_ROOT>\`（`hoi4.exe` 所在目录，无需修改或重命名任何原版游戏文件）。
+   - 如使用本地编译的 `dist\` 目录部署，可将 `dist\D3DCOMPILER_47.dll`、`dist\hoi4_mod_plugin.dll`、`dist\hoi4_debug_console.exe` 复制到 `<HOI4_ROOT>\`，并将 `dist\bindings\` 复制到 `<HOI4_ROOT>\hoi4-plugin\bindings\`（插件优先读取 `hoi4-plugin\bindings\`，若不存在则回退读取 `hoi4plugins\bindings\`）。
+3. 正常启动游戏即可（在 Steam 或快捷方式启动参数中添加 `-out_console` 可随游戏自动弹出外部控制台窗口）；运行期模块状态输出至 `<HOI4_ROOT>\hoi4plugin_function_log.log`，载体与插件日志自动输出至 `<HOI4_ROOT>\reports\mod_loader.log`。
 
 ## 从源码构建
 

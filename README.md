@@ -41,12 +41,12 @@ Windows x64 native extension plugin for **Hearts of Iron IV** (GPL-3.0), providi
 
 > Game updates require matching SHA-256 profiles under `<HOI4_ROOT>\hoi4-plugin\bindings\` (or `<HOI4_ROOT>\hoi4plugins\bindings\`).
 
-## Installation (Pre-Built `dist/`)
+## Installation (Pre-Built Release)
 
 1. Exit Hearts of Iron IV completely (never overwrite DLLs while the game is running).
-2. Copy `dist\D3DCOMPILER_47.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\` (no original game files need to be renamed or modified).
-3. Copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
-4. Launch the game normally (add `-out_console` to Steam or shortcut launch options to auto-open the external debug console on startup). Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log` and loader logs to `<HOI4_ROOT>\reports\mod_loader.log`.
+2. Download `hoi4-plugin-v<version>-win64.zip` from [GitHub Releases](https://github.com/a212075116/hoi4-plugin/releases/latest) and extract it directly into `<HOI4_ROOT>\` (alongside `hoi4.exe`; no original game files need to be renamed or modified).
+   - If installing from a local `dist\` build instead, copy `dist\D3DCOMPILER_47.dll`, `dist\hoi4_mod_plugin.dll`, and `dist\hoi4_debug_console.exe` into `<HOI4_ROOT>\`, and copy `dist\bindings\` into `<HOI4_ROOT>\hoi4-plugin\bindings\` (the plugin checks `hoi4-plugin\bindings\` first, then falls back to `hoi4plugins\bindings\`).
+3. Launch the game normally (add `-out_console` to Steam or shortcut launch options to auto-open the external debug console on startup). Runtime module status is written to `<HOI4_ROOT>\hoi4plugin_function_log.log` and loader logs to `<HOI4_ROOT>\reports\mod_loader.log`.
 
 ## Building from Source
 

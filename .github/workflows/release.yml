@@ -1,0 +1,246 @@
+name: Publish Precompiled Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (default: v<VERSION>)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  release-win64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release tag
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $version = (Get-Content -Raw VERSION).Trim()
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ($env:INPUT_TAG.Trim() -ne '') {
+            $tag = $env:INPUT_TAG.Trim()
+          } else {
+            $tag = "v$version"
+          }
+          if ($tag -ne "v$version") {
+            Write-Error "Tag '$tag' does not match VERSION file 'v$version'"
+            exit 1
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Publishing release $tag (VERSION=$version)"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Release x64 (0 warnings)
+        shell: pwsh
+        run: |
+          $out = & msbuild hoi4-plugin.sln /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sp1 = & msbuild examples\sample_plugin\sample_plugin.vcxproj /p:Configuration=Release /p:Platform=x64 /t:Rebuild /v:minimal /nologo 2>&1
+          $sp1 | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $warns = ($out + $sp1) | Select-String -Pattern ':\s*(?:warning|警告)\s+[A-Z]+\d+'
+          if ($warns) {
+            Write-Error "Build emitted compiler warnings"
+            exit 1
+          }
+
+      - name: Verify binaries, exports, versions, and console self-tests
+        shell: pwsh
+        env:
+          RELEASE_VER: ${{ steps.meta.outputs.version }}
+        run: |
+          .\build\Release\hoi4_debug_console.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\Release\hoi4_debug_console.exe --completion-self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\Release\hoi4_debug_console.exe --status-color-self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expectedVer = "$($env:RELEASE_VER).0"
+          foreach ($bin in @('D3DCOMPILER_47.dll', 'hoi4_mod_plugin.dll', 'hoi4_debug_console.exe')) {
+            $fv = (Get-Item "build\Release\$bin").VersionInfo.FileVersion
+            if ($fv -ne $expectedVer) {
+              Write-Error "$bin FileVersion '$fv' != expected '$expectedVer'"
+              exit 1
+            }
+          }
+          @'
+          import pathlib, re, struct
+          bad_prefixes = ("vcruntime140", "msvcp140", "ucrtbase", "api-ms-win-crt-")
+          abs_pdb = re.compile(rb"[A-Za-z]:\\[^\x00]+\.pdb")
+          def pe_imports(p):
+              d = p.read_bytes()
+              pe = struct.unpack_from("<I", d, 0x3C)[0]
+              nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+              imp = struct.unpack_from("<I", d, pe + 24 + 120)[0]
+              secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + rs), None)
+              out, pos = [], r2o(imp)
+              while pos is not None:
+                  nr = struct.unpack_from("<I", d, pos + 12)[0]
+                  if not nr: break
+                  no = r2o(nr)
+                  out.append(d[no:d.index(b"\x00", no)].decode("ascii"))
+                  pos += 20
+              return out
+          def pe_exports(p):
+              d = p.read_bytes()
+              pe = struct.unpack_from("<I", d, 0x3C)[0]
+              nsec, opt_sz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+              exp = struct.unpack_from("<I", d, pe + 24 + 112)[0]
+              secs = [struct.unpack_from("<IIII", d, pe + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
+              r2o = lambda r: next((ro + r - va for vs, va, rs, ro in secs if va <= r < va + rs), None)
+              ep = r2o(exp)
+              base, _, nnames, _, nrva, orva = struct.unpack_from("<IIIIII", d, ep + 16)
+              res = {}
+              for i in range(nnames):
+                  no = r2o(struct.unpack_from("<I", d, r2o(nrva) + i * 4)[0])
+                  oi = struct.unpack_from("<H", d, r2o(orva) + i * 2)[0]
+                  res[d[no:d.index(b"\x00", no)].decode("ascii")] = base + oi
+              return res
+          for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe", "plugins/sample_plugin.dll"):
+              p = pathlib.Path("build/Release") / name
+              raw = p.read_bytes()
+              imps = pe_imports(p)
+              bad = [x for x in imps if x.lower().startswith(bad_prefixes)]
+              assert not bad, f"External CRT in {name}: {bad}"
+              assert not abs_pdb.findall(raw), f"Local PDB path leaked in {name}"
+              if name == "D3DCOMPILER_47.dll":
+                  assert len(imps) == 1 and imps[0].upper() == "KERNEL32.DLL", f"Unexpected carrier imports: {imps}"
+              if name == "hoi4_mod_plugin.dll":
+                  assert b"crashme" not in raw and b"crashme_main" not in raw, "Dev crashme leaked into Release DLL"
+          ours = pe_exports(pathlib.Path("build/Release/D3DCOMPILER_47.dll"))
+          ref = pe_exports(pathlib.Path(r"C:\Windows\System32\D3DCOMPILER_47.dll"))
+          assert ours == ref, f"Export/ordinal mismatch: ours={ours} ref={ref}"
+          print(f"Release verification PASSED: static /MT, clean PDBs, carrier imports=1, exports+ordinals={len(ours)}/{len(ref)}")
+          '@ | python -
+
+      - name: Package drop-in Release ZIP, SHA256SUMS.txt, and Release Notes
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          @'
+          import hashlib, os, pathlib, shutil, zipfile
+
+          tag = os.environ["RELEASE_TAG"]
+          stage = pathlib.Path("release_stage")
+          out_dir = pathlib.Path("release_assets")
+          if stage.exists():
+              shutil.rmtree(stage)
+          if out_dir.exists():
+              shutil.rmtree(out_dir)
+
+          (stage / "hoi4-plugin" / "bindings").mkdir(parents=True)
+          (stage / "hoi4-plugin" / "sdk").mkdir(parents=True)
+          (stage / "hoi4-plugin" / "examples").mkdir(parents=True)
+          out_dir.mkdir(parents=True)
+
+          for name in ("D3DCOMPILER_47.dll", "hoi4_mod_plugin.dll", "hoi4_debug_console.exe"):
+              shutil.copy2(pathlib.Path("build/Release") / name, stage / name)
+
+          for p in sorted(pathlib.Path("bindings").iterdir()):
+              if p.is_file():
+                  shutil.copy2(p, stage / "hoi4-plugin" / "bindings" / p.name)
+
+          shutil.copy2("include/hoi4_plugin_sdk.h", stage / "hoi4-plugin" / "sdk" / "hoi4_plugin_sdk.h")
+          shutil.copy2("build/Release/plugins/sample_plugin.dll", stage / "hoi4-plugin" / "examples" / "sample_plugin.dll")
+          for doc in ("LICENSE", "README.md", "README_CN.md"):
+              shutil.copy2(doc, stage / "hoi4-plugin" / doc)
+
+          def sha256_file(path: pathlib.Path) -> str:
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+          inner_lines = []
+          for f in sorted(stage.rglob("*")):
+              if f.is_file():
+                  rel = f.relative_to(stage).as_posix()
+                  inner_lines.append(f"{sha256_file(f)}  {rel}")
+          (stage / "hoi4-plugin" / "SHA256SUMS.txt").write_text("\n".join(inner_lines) + "\n", encoding="utf-8", newline="\n")
+
+          zip_name = f"hoi4-plugin-{tag}-win64.zip"
+          zip_path = out_dir / zip_name
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for f in sorted(stage.rglob("*")):
+                  if f.is_file():
+                      zf.write(f, arcname=f.relative_to(stage).as_posix())
+
+          outer_lines = [f"{sha256_file(zip_path)}  {zip_name}"] + inner_lines
+          sums_text = "\n".join(outer_lines)
+          (out_dir / "SHA256SUMS.txt").write_text(sums_text + "\n", encoding="utf-8", newline="\n")
+
+          notes = (
+              f"## hoi4-plugin {tag} (Windows x64 Precompiled Release)\n\n"
+              "Precompiled `Release|x64` (`/MT` static CRT, no VC++ Redistributable required) build verified automatically by GitHub Actions.\n\n"
+              "### Supported Game Versions / 支持的游戏版本\n"
+              "- **Hearts of Iron IV 1.19.3** (`7dc947be34970da1e1c787bcddbe7f62b610ff258aebf8f06aa8b348f3a031d5`)\n"
+              "- **Hearts of Iron IV 1.20.1.0** (`b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432`)\n\n"
+              "### Quick Installation / 快速安装\n"
+              "1. Exit **Hearts of Iron IV** completely (请先完全退出游戏).\n"
+              f"2. Download **`{zip_name}`** and extract it directly into your HOI4 root directory (`<HOI4_ROOT>\\`, alongside `hoi4.exe`). No original game files are modified or renamed.\n"
+              f"   下载 **`{zip_name}`** 并直接解压到游戏根目录（`hoi4.exe` 所在目录），无需修改或重命名任何原版文件。\n"
+              "3. Launch the game normally. Optional launch options / 可选启动参数:\n"
+              "   - `-out_console`: Auto-open the standalone dark external debug console grouped under HOI4 on the Windows taskbar (随游戏自动打开归组在 HOI4 下的外部暗色控制台).\n"
+              "   - `-no_perf`: Disable built-in engine performance optimizations (关闭内置性能优化).\n"
+              "   - `-no_perf_coexist`: Override automatic hook-yielding when `HOI4-Perf-Accelerator` is detected (手动关闭对第三方加速插件的自动退让).\n\n"
+              "### Highlights / 主要功能\n"
+              "- **Cross-PC Engine Performance Optimizer & Live Profiler**: Physical-core worker alignment, adaptive worker micro-spin, lock-free per-thread slab allocator, Speed-5 frame-cap & DXGI VSync bypass, async log buffering, asymmetric P-Core/X3D main-thread rescue, late-game O(1) sparse-set fast-path, optional `perf_render_pace`, and `perf_status` / `perf_report` / `perf_sample`.\n"
+              "- **Third-Party Accelerator Coexistence**: Automatically detects `HOI4-Perf-Accelerator` (`plugins\\hoi4_perf_accel.dll`) and yields overlapping perf hooks while keeping Mod platform capabilities and async log buffering active.\n"
+              "- **Live Runtime Defines Editor & Save Persistence**: Indexes all 4,490 `common/defines/*.lua` entries with console commands, Mod script Effects/Triggers, cold-define export (`reports/cold_defines.txt`), and `.hoi4` save persistence.\n"
+              "- **4096-Slot Sub-Plugin Platform & C SDK (`hoi4-plugin/sdk/hoi4_plugin_sdk.h`)**: Stable `Hoi4HostApiV1` ABI, 64-bit `variable64` & `Array64`, camera & date controls, `<command> -help_this`, and vanilla achievement compatibility.\n\n"
+              "### SHA-256 Checksums\n"
+              "```text\n"
+              f"{sums_text}\n"
+              "```\n"
+          )
+          (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8", newline="\n")
+          print(f"Packaged {zip_path} ({zip_path.stat().st_size} bytes)")
+          print(sums_text)
+          '@ | python -
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $zipPath = "release_assets\hoi4-plugin-$tag-win64.zip"
+          $sumsPath = "release_assets\SHA256SUMS.txt"
+          $notesPath = "release_assets\RELEASE_NOTES.md"
+
+          & gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            & gh release edit $tag --title "hoi4-plugin $tag" --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & gh release upload $tag $zipPath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            & gh release create $tag $zipPath $sumsPath --target $env:GITHUB_SHA --title "hoi4-plugin $tag" --notes-file $notesPath --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

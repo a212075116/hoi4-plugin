@@ -119,7 +119,7 @@ bool ScriptFields(const std::vector<BYTE>& bytes,std::map<std::string,std::strin
 bool InitializeScriptBindings() {
     g_scriptReady=false;memset(g_scriptValues,0,sizeof(g_scriptValues));memset(g_scriptTemplates,0,sizeof(g_scriptTemplates));g_staticTokenCount=0;
     std::vector<BYTE> bytes;std::wstring sha(g_sha.begin(),g_sha.end());
-    if(!ReadFileBytes(g_root+L"\\hoi4plugins\\bindings\\"+sha+L".registry",bytes,32768))return ScriptFail("REGISTRY_PROFILE_MISSING");
+    if(!ReadFileBytes(g_root+L"\\hoi4-plugin\\bindings\\"+sha+L".registry",bytes,32768) && !ReadFileBytes(g_root+L"\\hoi4plugins\\bindings\\"+sha+L".registry",bytes,32768))return ScriptFail("REGISTRY_PROFILE_MISSING");
     std::map<std::string,std::string> fields;if(!ScriptFields(bytes,fields))return false;
     if(fields["runtime_registration"]!="1")return ScriptFail("REGISTRY_RUNTIME_NOT_APPROVED");
     DWORD values[NS_SYMBOL_COUNT]={},count=0;NativeScriptTemplate templates[4]={};
