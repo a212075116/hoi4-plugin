@@ -152,6 +152,8 @@ DWORD g_rvaFrameCapSleep = 0;
 DWORD g_rvaSparseSetClear = 0;
 
 bool g_wantAllocOnReady = true;
+bool g_coexistExternal = false;
+char g_coexistName[64] = "none";
 volatile LONG g_allocActivatedOnSim = 0;
 volatile LONG g_renderPaceFps = 0;
 volatile LONG g_workerSpinUs = 0;
@@ -1278,6 +1280,46 @@ int ParseAffinityName(const char* mode) {
     return -1;
 }
 
+bool DetectExternalPerfPlugin(const char* cmd, char* outName, size_t outCap) {
+    char exePath[MAX_PATH];
+    char dir[MAX_PATH];
+    char pathBuf[MAX_PATH];
+    const char* slash;
+    size_t dirLen;
+    if (outName && outCap > 0) strcpy_s(outName, outCap, "none");
+    if (HasArgICase(cmd, "-no_perf_coexist") || HasArgICase(cmd, "-perf_coexist=off")) {
+        return false;
+    }
+    if (HasArgICase(cmd, "-perf_coexist") || HasArgICase(cmd, "-perf_coexist=on")) {
+        if (outName && outCap > 0) strcpy_s(outName, outCap, "forced");
+        return true;
+    }
+    if (GetModuleHandleA("hoi4_perf_accel.dll") != NULL) {
+        if (outName && outCap > 0) strcpy_s(outName, outCap, "hoi4_perf_accel.dll");
+        return true;
+    }
+    if (GetModuleFileNameA(NULL, exePath, MAX_PATH) == 0) return false;
+    slash = strrchr(exePath, '\\');
+    if (!slash) return false;
+    dirLen = (size_t)(slash - exePath);
+    if (dirLen == 0 || dirLen + 48 >= MAX_PATH) return false;
+    memcpy(dir, exePath, dirLen);
+    dir[dirLen] = '\0';
+
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\version.dll", dir);
+    if (GetFileAttributesA(pathBuf) == INVALID_FILE_ATTRIBUTES) return false;
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\plugins\\hoi4_perf_accel.dll", dir);
+    if (GetFileAttributesA(pathBuf) == INVALID_FILE_ATTRIBUTES) return false;
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\plugins\\hoi4_perf_accel.ini", dir);
+    if (GetFileAttributesA(pathBuf) != INVALID_FILE_ATTRIBUTES) {
+        if (GetPrivateProfileIntA("general", "enabled", 1, pathBuf) == 0) {
+            return false;
+        }
+    }
+    if (outName && outCap > 0) strcpy_s(outName, outCap, "hoi4_perf_accel.dll");
+    return true;
+}
+
 void ResetSlot(MetricSlot* s) {
     InterlockedExchange64(&s->count, 0);
     InterlockedExchange64(&s->totalUs, 0);
@@ -1295,25 +1337,31 @@ int Perf_Initialize(void) {
 
     const char* cmd = GetCommandLineA();
     bool noPerf = HasArgICase(cmd, "-no_perf") || HasArgICase(cmd, "--no_perf");
+    g_coexistExternal = DetectExternalPerfPlugin(cmd, g_coexistName, sizeof(g_coexistName));
+    bool yieldOverlap = g_coexistExternal;
+    bool explicitAffinity = false;
     int wantPolicy = PERF_AFF_ALL;
-    bool wantTimer = !noPerf;
+    bool wantTimer = !noPerf && !yieldOverlap;
     bool wantPriority = false;
-    bool wantAlloc = !noPerf && !HasArgICase(cmd, "-no_perf_alloc");
+    bool wantAlloc = !noPerf && !yieldOverlap && !HasArgICase(cmd, "-no_perf_alloc");
     int wantRenderPace = 0;
     bool safeForAutoSpin = (g_topo.physicalCores >= 6) &&
                            (g_topo.logicalCores == g_topo.physicalCores ||
                             g_topo.physicalCores >= 8);
-    int wantWorkerSpin = (noPerf || !safeForAutoSpin || HasArgICase(cmd, "-no_perf_workers")) ? 0 : 150;
-    bool wantSpeed5Uncap = !noPerf && !HasArgICase(cmd, "-no_speed5_uncap");
-    bool wantSpeed5Vsync = !noPerf && !HasArgICase(cmd, "-no_speed5_vsync");
+    int wantWorkerSpin = (noPerf || yieldOverlap || !safeForAutoSpin || HasArgICase(cmd, "-no_perf_workers")) ? 0 : 150;
+    bool wantSpeed5Uncap = !noPerf && !yieldOverlap && !HasArgICase(cmd, "-no_speed5_uncap");
+    bool wantSpeed5Vsync = !noPerf && !yieldOverlap && !HasArgICase(cmd, "-no_speed5_vsync");
     bool wantAsyncLog = !noPerf && !HasArgICase(cmd, "-no_async_log");
-    bool wantSparseFix = !noPerf && !HasArgICase(cmd, "-no_sparse_fix");
-    bool wantMainUnpin = !noPerf && !HasArgICase(cmd, "-no_main_unpin");
+    bool wantSparseFix = !noPerf && !yieldOverlap && !HasArgICase(cmd, "-no_sparse_fix");
+    bool wantMainUnpin = !noPerf && !yieldOverlap && !HasArgICase(cmd, "-no_main_unpin");
 
     char val[32];
     if (ExtractArgValue(cmd, "-perf_affinity=", val, sizeof(val))) {
         int parsed = ParseAffinityName(val);
-        if (parsed >= 0) wantPolicy = parsed;
+        if (parsed >= 0) {
+            wantPolicy = parsed;
+            explicitAffinity = true;
+        }
     }
     if (ExtractArgValue(cmd, "-perf_timer=", val, sizeof(val))) {
         wantTimer = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
@@ -1321,30 +1369,30 @@ int Perf_Initialize(void) {
     if (ExtractArgValue(cmd, "-perf_priority=", val, sizeof(val))) {
         wantPriority = (_stricmp(val, "above_normal") == 0 || _stricmp(val, "high") == 0);
     }
-    if (ExtractArgValue(cmd, "-perf_alloc=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_alloc=", val, sizeof(val))) {
         wantAlloc = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
-    if (ExtractArgValue(cmd, "-perf_render_pace=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_render_pace=", val, sizeof(val))) {
         int parsedFps = atoi(val);
         if (parsedFps == 0 || (parsedFps >= 5 && parsedFps <= 60)) wantRenderPace = parsedFps;
     }
-    if (ExtractArgValue(cmd, "-perf_worker_spin=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_worker_spin=", val, sizeof(val))) {
         int parsedSpin = atoi(val);
         if (parsedSpin >= 0 && parsedSpin <= 2000) wantWorkerSpin = parsedSpin;
     }
-    if (ExtractArgValue(cmd, "-perf_speed5_uncap=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_speed5_uncap=", val, sizeof(val))) {
         wantSpeed5Uncap = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
-    if (ExtractArgValue(cmd, "-perf_speed5_vsync=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_speed5_vsync=", val, sizeof(val))) {
         wantSpeed5Vsync = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
     if (ExtractArgValue(cmd, "-perf_async_log=", val, sizeof(val))) {
         wantAsyncLog = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
-    if (ExtractArgValue(cmd, "-perf_sparse_fix=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_sparse_fix=", val, sizeof(val))) {
         wantSparseFix = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
-    if (ExtractArgValue(cmd, "-perf_main_unpin=", val, sizeof(val))) {
+    if (!yieldOverlap && ExtractArgValue(cmd, "-perf_main_unpin=", val, sizeof(val))) {
         wantMainUnpin = (_stricmp(val, "on") == 0 || _stricmp(val, "1") == 0);
     }
 
@@ -1355,15 +1403,27 @@ int Perf_Initialize(void) {
     InterlockedExchange(&g_speed5VsyncEnabled, wantSpeed5Vsync ? 1 : 0);
     InterlockedExchange(&g_sparseFixEnabled, wantSparseFix ? 1 : 0);
     InterlockedExchange(&g_mainUnpinEnabled, wantMainUnpin ? 1 : 0);
-    ApplyAffinityPolicy(wantPolicy);
-    ApplyTimerState(wantTimer);
+    if (!yieldOverlap || explicitAffinity) {
+        ApplyAffinityPolicy(wantPolicy);
+    } else {
+        g_activeAffinityMask = g_topo.origProcessMask;
+        strcpy_s(g_activeAffinityLabel, sizeof(g_activeAffinityLabel), "yielded");
+    }
+    if (wantTimer) ApplyTimerState(true);
     if (wantPriority) ApplyPriorityState(true);
-    PerfAlloc_Initialize(0);
+    if (!yieldOverlap) {
+        PerfAlloc_Initialize(0);
+    }
     PerfAsyncLog_Initialize(wantAsyncLog ? 1 : 0);
     atexit(Perf_Shutdown);
 
-    InstallTickHooks();
-    TryInstallDxgiVsyncHook(false);
+    if (!yieldOverlap) {
+        InstallTickHooks();
+        TryInstallDxgiVsyncHook(false);
+    } else {
+        InterlockedExchange(&g_dxgiHookDone, 1);
+        Plugin_Log("[perf] coexist=ON external='%s' (yielded heap/threadpool/sparse/vsync/frame hooks; keeping AsyncLog + read-only profiler)", g_coexistName);
+    }
     Perf_ResetStats();
     g_initialized = true;
 
@@ -1500,7 +1560,11 @@ int Perf_SetPriorityMode(const char* mode, char* outBuf, size_t outCap) {
 
 int Perf_SetAllocMode(int enabled, char* outBuf, size_t outCap) {
     if (!PerfAlloc_IsInstalled()) {
-        _snprintf_s(outBuf, outCap, _TRUNCATE, "Lock-free slab allocator is not installed.");
+        if (g_coexistExternal) {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Slab allocator yielded to external perf plugin (%s). Pass -no_perf_coexist to override.", g_coexistName);
+        } else {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Lock-free slab allocator is not installed.");
+        }
         return 0;
     }
     PerfAlloc_SetEnabled(enabled ? 1 : 0);
@@ -1510,7 +1574,11 @@ int Perf_SetAllocMode(int enabled, char* outBuf, size_t outCap) {
 
 int Perf_SetRenderPace(int targetFps, char* outBuf, size_t outCap) {
     if (g_rvaIdlerRender == 0) {
-        _snprintf_s(outBuf, outCap, _TRUNCATE, "Render hook unavailable on this build.");
+        if (g_coexistExternal) {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Render pacing yielded to external perf plugin (%s). Pass -no_perf_coexist to override.", g_coexistName);
+        } else {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Render hook unavailable on this build.");
+        }
         return 0;
     }
     if (targetFps != 0 && (targetFps < 5 || targetFps > 60)) {
@@ -1759,7 +1827,11 @@ DWORD WINAPI SamplerThreadProc(LPVOID param) {
 
 int Perf_SetWorkerSpin(int spinUs, char* outBuf, size_t outCap) {
     if (g_rvaWorkerSleep == 0) {
-        _snprintf_s(outBuf, outCap, _TRUNCATE, "WorkerSleep hook unavailable on this HOI4 build.");
+        if (g_coexistExternal) {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Worker micro-spin yielded to external perf plugin (%s). Pass -no_perf_coexist to override.", g_coexistName);
+        } else {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "WorkerSleep hook unavailable on this HOI4 build.");
+        }
         return 0;
     }
     if (spinUs < 0 || spinUs > 2000) {
@@ -1773,7 +1845,11 @@ int Perf_SetWorkerSpin(int spinUs, char* outBuf, size_t outCap) {
 
 int Perf_SetSpeed5Uncap(int enabled, char* outBuf, size_t outCap) {
     if (g_rvaFrameCapSleep == 0) {
-        _snprintf_s(outBuf, outCap, _TRUNCATE, "Speed-5 frame-cap hook unavailable on this HOI4 build.");
+        if (g_coexistExternal) {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Speed-5 frame-cap bypass yielded to external perf plugin (%s). Pass -no_perf_coexist to override.", g_coexistName);
+        } else {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Speed-5 frame-cap hook unavailable on this HOI4 build.");
+        }
         return 0;
     }
     InterlockedExchange(&g_speed5UncapEnabled, enabled ? 1 : 0);
@@ -1783,7 +1859,11 @@ int Perf_SetSpeed5Uncap(int enabled, char* outBuf, size_t outCap) {
 
 int Perf_SetSpeed5Vsync(int enabled, char* outBuf, size_t outCap) {
     if (InterlockedCompareExchange(&g_dxgiHookInstalled, 0, 0) == 0) {
-        _snprintf_s(outBuf, outCap, _TRUNCATE, "DXGI Speed-5 VSync hook unavailable (non-DX11 renderer).");
+        if (g_coexistExternal) {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "Speed-5 VSync bypass yielded to external perf plugin (%s). Pass -no_perf_coexist to override.", g_coexistName);
+        } else {
+            _snprintf_s(outBuf, outCap, _TRUNCATE, "DXGI Speed-5 VSync hook unavailable (non-DX11 renderer).");
+        }
         return 0;
     }
     InterlockedExchange(&g_speed5VsyncEnabled, enabled ? 1 : 0);
@@ -1867,11 +1947,13 @@ void Perf_FormatStatus(char* outBuf, size_t outCap) {
         if (img != NULL) rtVal = (int)img[g_rvaRenderThreadFlag];
     }
     _snprintf_s(outBuf + pos, outCap - (size_t)pos, _TRUNCATE,
+                "Coexist: %s (%s)\n"
                 "Active Affinity: %s (mask=0x%llX, %d/%dT) | MainThreadMask: 0x%llX (was 0x%llX, rescue=%ld)\n"
                 "Timer 1ms: %s | Priority: %s | RenderThread: %d | Speed5Uncap: %ld | Speed5VSync: %ld | RPace: %ld | WSpin: %ldus\n"
                 "SlabAlloc: %s (installed=%d, spans=%llu [%llu MB], pooled=%llu, heaps=%llu, allocs=%llu, frees=%llu, remote=%llu)\n"
                 "AsyncLog: %s (installed=%d, logs=%u, writes=%llu, bytes=%llu, batches=%llu, elided_flush=%llu)\n"
                 "Hooks: hr=%s dy=%s wk=%s mo=%s | render=%s wsleep=%s waken=%s fcsleep=%s vsync=%s sparse=%s",
+                g_coexistExternal ? "ACTIVE (yielded overlapping hooks)" : "OFF", g_coexistName,
                 g_activeAffinityLabel, (unsigned long long)g_activeAffinityMask,
                 CountBits(g_activeAffinityMask), CountBits(g_topo.origProcessMask),
                 (unsigned long long)g_mainActiveThreadMask, (unsigned long long)g_mainOrigThreadMask,

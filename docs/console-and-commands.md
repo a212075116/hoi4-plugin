@@ -128,6 +128,7 @@ All performance commands work live for A/B testing without modifying gameplay ru
 | `-perf_render_pace=<FPS>` | Start with optional Speed-5 hands-off render pacing (`5..60`, default `0`) |
 | `-perf_worker_spin=<us>` | Override worker micro-spin in microseconds (`0` or `50..2000`) |
 | `-perf_affinity=<mode>` | Override startup affinity policy (`auto\|all\|ccd0\|ccd1\|vcache\|pcores`) |
+| `-perf_coexist=<on\|off>` / `-no_perf_coexist` | Force or disable automatic coexistence yield when a third-party accelerator (`plugins\hoi4_perf_accel.dll`) is installed alongside `hoi4-plugin` |
 
 ### Crash Reporter Diagnostics (Dev Builds Only)
 

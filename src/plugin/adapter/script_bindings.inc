@@ -25,10 +25,41 @@ bool ScriptNumber(const std::string& text,DWORD maximum,DWORD& value) {
     if(errno || !end || *end || n>maximum)return false;
     value=(DWORD)n;return true;
 }
+bool IsExecutableCodeTarget(uintptr_t addr) {
+    if(addr<0x10000ULL)return false;
+    MEMORY_BASIC_INFORMATION mbi={};
+    if(!VirtualQuery((LPCVOID)addr,&mbi,sizeof(mbi)))return false;
+    if(mbi.State!=MEM_COMMIT)return false;
+    DWORD p=mbi.Protect;
+    if(p&(PAGE_GUARD|PAGE_NOACCESS))return false;
+    return (p&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY))!=0;
+}
+bool IsExternalDetourJump(uintptr_t site,const BYTE* bytes,unsigned count) {
+    if(!bytes || count<5)return false;
+    if(bytes[0]==0xe9) {
+        int rel=0;memcpy(&rel,bytes+1,4);
+        uintptr_t target=(uintptr_t)((intptr_t)site+5+(intptr_t)rel);
+        return target!=site && IsExecutableCodeTarget(target);
+    }
+    if(count>=6 && bytes[0]==0xff && bytes[1]==0x25) {
+        int rel=0;memcpy(&rel,bytes+2,4);
+        uintptr_t slot=(uintptr_t)((intptr_t)site+6+(intptr_t)rel);
+        uintptr_t target=0;
+        return Ptr((void*)slot,target) && target!=site && IsExecutableCodeTarget(target);
+    }
+    if(count>=12 && bytes[0]==0x48 && bytes[1]==0xb8 && bytes[10]==0xff && bytes[11]==0xe0) {
+        uintptr_t target=0;memcpy(&target,bytes+2,8);
+        return target!=site && IsExecutableCodeTarget(target);
+    }
+    return false;
+}
 bool ScriptLoadedCode(DWORD rva,unsigned count,bool loaded) {
     const BYTE* disk=FileAt(rva,count);if(!disk || !Execute(rva) || !Execute(rva+count-1))return false;
     BYTE bytes[32];if(count>sizeof(bytes))return false;
-    return !loaded || (Read(g_base+rva,bytes,count) && !memcmp(bytes,disk,count));
+    if(!loaded)return true;
+    if(!Read(g_base+rva,bytes,count))return false;
+    if(!memcmp(bytes,disk,count))return true;
+    return IsExternalDetourJump((uintptr_t)(g_base+rva),bytes,count);
 }
 bool BindScriptTemplates(NativeScriptTemplate* result,DWORD& allocation,bool loaded) {
     allocation=0;
@@ -88,7 +119,7 @@ bool ScriptFields(const std::vector<BYTE>& bytes,std::map<std::string,std::strin
 bool InitializeScriptBindings() {
     g_scriptReady=false;memset(g_scriptValues,0,sizeof(g_scriptValues));memset(g_scriptTemplates,0,sizeof(g_scriptTemplates));g_staticTokenCount=0;
     std::vector<BYTE> bytes;std::wstring sha(g_sha.begin(),g_sha.end());
-    if(!ReadFileBytes(g_root+L"\\hoi4-plugin\\bindings\\"+sha+L".registry",bytes,32768) && !ReadFileBytes(g_root+L"\\hoi4plugins\\bindings\\"+sha+L".registry",bytes,32768))return ScriptFail("REGISTRY_PROFILE_MISSING");
+    if(!ReadFileBytes(g_root+L"\\hoi4plugins\\bindings\\"+sha+L".registry",bytes,32768))return ScriptFail("REGISTRY_PROFILE_MISSING");
     std::map<std::string,std::string> fields;if(!ScriptFields(bytes,fields))return false;
     if(fields["runtime_registration"]!="1")return ScriptFail("REGISTRY_RUNTIME_NOT_APPROVED");
     DWORD values[NS_SYMBOL_COUNT]={},count=0;NativeScriptTemplate templates[4]={};

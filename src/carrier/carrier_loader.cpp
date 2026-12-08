@@ -98,6 +98,8 @@ static unsigned long g_crt_rva = 0;
 static unsigned long g_rt_rva = 0;
 static int g_rt_enabled = 0;
 static int g_workers_override = 0;
+static int g_coexist_external_perf = 0;
+static char g_coexist_name[64] = "";
 
 struct FuncRange { unsigned long begin, end; };
 
@@ -228,6 +230,45 @@ static void DetectCoreCounts(int* outPhysical, int* outLogical) {
     if (outLogical) *outLogical = logi;
 }
 
+static int DetectExternalPerfPlugin(const char* exePath, const char* cmd, char* outName, size_t outCap) {
+    char dir[MAX_PATH];
+    char pathBuf[MAX_PATH];
+    const char* slash;
+    size_t dirLen;
+    if (outName && outCap > 0) outName[0] = '\0';
+    if (CmdHasTokenICase(cmd, "-no_perf_coexist") || CmdHasTokenICase(cmd, "-perf_coexist=off")) {
+        return 0;
+    }
+    if (CmdHasTokenICase(cmd, "-perf_coexist") || CmdHasTokenICase(cmd, "-perf_coexist=on")) {
+        if (outName && outCap > 0) _snprintf_s(outName, outCap, _TRUNCATE, "forced");
+        return 1;
+    }
+    if (GetModuleHandleA("hoi4_perf_accel.dll") != NULL) {
+        if (outName && outCap > 0) _snprintf_s(outName, outCap, _TRUNCATE, "hoi4_perf_accel.dll");
+        return 1;
+    }
+    if (!exePath || !exePath[0]) return 0;
+    slash = strrchr(exePath, '\\');
+    if (!slash) return 0;
+    dirLen = (size_t)(slash - exePath);
+    if (dirLen == 0 || dirLen + 48 >= MAX_PATH) return 0;
+    memcpy(dir, exePath, dirLen);
+    dir[dirLen] = '\0';
+
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\version.dll", dir);
+    if (GetFileAttributesA(pathBuf) == INVALID_FILE_ATTRIBUTES) return 0;
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\plugins\\hoi4_perf_accel.dll", dir);
+    if (GetFileAttributesA(pathBuf) == INVALID_FILE_ATTRIBUTES) return 0;
+    _snprintf_s(pathBuf, sizeof(pathBuf), _TRUNCATE, "%s\\plugins\\hoi4_perf_accel.ini", dir);
+    if (GetFileAttributesA(pathBuf) != INVALID_FILE_ATTRIBUTES) {
+        if (GetPrivateProfileIntA("general", "enabled", 1, pathBuf) == 0) {
+            return 0;
+        }
+    }
+    if (outName && outCap > 0) _snprintf_s(outName, outCap, _TRUNCATE, "hoi4_perf_accel.dll");
+    return 1;
+}
+
 static void EarlyPerfBootstrap(HMODULE main_module) {
     char exePath[MAX_PATH];
     const char* exeName;
@@ -261,9 +302,11 @@ static void EarlyPerfBootstrap(HMODULE main_module) {
     if (!textSec || !rdataSec) return;
 
     cmd = GetCommandLineA();
+    g_coexist_external_perf = DetectExternalPerfPlugin(exePath, cmd, g_coexist_name, sizeof(g_coexist_name));
     DetectCoreCounts(&physCores, &logiCores);
 
-    if (CmdHasTokenICase(cmd, "-perf_render_thread") &&
+    if (!g_coexist_external_perf &&
+        CmdHasTokenICase(cmd, "-perf_render_thread") &&
         !CmdHasTokenICase(cmd, "-no_perf") && !CmdHasTokenICase(cmd, "--no_perf") &&
         !CmdHasTokenICase(cmd, "-no_render_thread") && physCores >= 4) {
         unsigned long rdStart = rdataSec->VirtualAddress;
@@ -311,6 +354,7 @@ static void EarlyPerfBootstrap(HMODULE main_module) {
     {
         int wantWorkers = CmdReadIntArg(cmd, "-perf_workers=");
         if (wantWorkers <= 0 &&
+            !g_coexist_external_perf &&
             !CmdHasTokenICase(cmd, "-no_perf") && !CmdHasTokenICase(cmd, "--no_perf") &&
             !CmdHasTokenICase(cmd, "-no_perf_workers") &&
             logiCores > physCores && physCores >= 8) {
@@ -653,6 +697,9 @@ static DWORD WINAPI Worker(void* param) {
         return 0;
     }
 
+    if (g_coexist_external_perf) {
+        PLog("[carrier] external perf plugin detected (%s); yielded early worker/render patches", g_coexist_name);
+    }
     if (g_rt_enabled) {
         PLog("[carrier] early render_thread=1 applied at %s+0x%lx", exeName, g_rt_rva);
     }
