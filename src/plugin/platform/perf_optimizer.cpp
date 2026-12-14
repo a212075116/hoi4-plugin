@@ -150,6 +150,8 @@ DWORD g_rvaWakeNWorkers = 0;
 DWORD g_rvaRenderThreadFlag = 0;
 DWORD g_rvaFrameCapSleep = 0;
 DWORD g_rvaSparseSetClear = 0;
+DWORD g_rvaSpinWaitStart = 0;
+DWORD g_rvaSpinWaitEnd = 0;
 
 bool g_wantAllocOnReady = true;
 bool g_coexistExternal = false;
@@ -986,6 +988,45 @@ DWORD FindFunctionStartByPdata(const BYTE* base, const IMAGE_NT_HEADERS64* nt, D
     return 0;
 }
 
+void ResolveSpinWaitRange(const BYTE* base, const IMAGE_NT_HEADERS64* nt) {
+    if (!base || !nt || g_rvaSpinWaitStart != 0) return;
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    const IMAGE_SECTION_HEADER* textSec = NULL;
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        if (memcmp(sec->Name, ".text", 5) == 0) {
+            textSec = sec;
+            break;
+        }
+    }
+    if (!textSec) return;
+    DWORD txStart = textSec->VirtualAddress;
+    DWORD txSize = textSec->Misc.VirtualSize ? textSec->Misc.VirtualSize : textSec->SizeOfRawData;
+    const BYTE* tx = base + txStart;
+    for (DWORD p = 0; p + 12 < txSize; ++p) {
+        if (tx[p] == 0x83 && tx[p + 1] == 0xFA && tx[p + 2] == 0x1E && tx[p + 3] == 0x73 &&
+            tx[p + 5] == 0x81 && tx[p + 6] == 0xF9 && tx[p + 7] == 0x00 && tx[p + 8] == 0x02 &&
+            tx[p + 9] == 0x00 && tx[p + 10] == 0x00) {
+            const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+            if (dir.VirtualAddress == 0 || dir.Size < sizeof(RUNTIME_FUNCTION)) break;
+            const RUNTIME_FUNCTION* table = (const RUNTIME_FUNCTION*)(base + dir.VirtualAddress);
+            size_t count = dir.Size / sizeof(RUNTIME_FUNCTION);
+            DWORD hit = txStart + p;
+            size_t lo = 0, hi = count;
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                if (hit < table[mid].BeginAddress) hi = mid;
+                else if (hit >= table[mid].EndAddress) lo = mid + 1;
+                else {
+                    g_rvaSpinWaitStart = table[mid].BeginAddress;
+                    g_rvaSpinWaitEnd = table[mid].EndAddress;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+}
+
 DWORD FindUniqueFuncByRdataString(const BYTE* base, const IMAGE_NT_HEADERS64* nt, const char* needle) {
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
     const IMAGE_SECTION_HEADER* textSec = NULL;
@@ -1745,9 +1786,13 @@ DWORD WINAPI SamplerThreadProc(LPVOID param) {
                         }
                     }
                 }
+                if (g_rvaSpinWaitStart == 0 && mainNt != NULL) {
+                    ResolveSpinWaitRange((const BYTE*)mainBase, mainNt);
+                }
                 bool isNtdll = (ntdllSize > 0 && frames[0] >= ntdllBase && frames[0] < ntdllBase + ntdllSize);
-                bool isSpin = (frames[0] >= mainBase && frames[0] < mainBase + mainSize &&
-                               ((frames[0] - mainBase) >= 0x255AFB0ULL && (frames[0] - mainBase) < 0x255B037ULL));
+                bool isSpin = (g_rvaSpinWaitStart != 0 && frames[0] >= mainBase && frames[0] < mainBase + mainSize &&
+                               ((frames[0] - mainBase) >= (uint64_t)g_rvaSpinWaitStart &&
+                                (frames[0] - mainBase) < (uint64_t)g_rvaSpinWaitEnd));
                 if (isNtdll || isSpin) {
                     ChainKey ck = {0, 0, 0, 0};
                     ck.f0 = key0;

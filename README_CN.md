@@ -38,6 +38,7 @@
 |---|---|---|
 | **1.19.3** | `7dc947be34970da1e1c787bcddbe7f62b610ff258aebf8f06aa8b348f3a031d5` | 已启用并验证（`approve.*=1`） |
 | **1.20.1.0** | `b6eac19f0ebf966a2bf2025c0fd1baa187468e4078ad15bcfbb712a26f65e432` | 已启用并验证（`approve.*=1`） |
+| **1.20.2.0** | `7c0be4eabf7dff4b9f0196850587325668f383180ae27a6d50623ce307683ecf` | 已启用并验证（`approve.*=1`） |
 
 > 游戏版本更新后需同步更新 `<HOI4_ROOT>\hoi4-plugin\bindings\`（或 `<HOI4_ROOT>\hoi4plugins\bindings\`）下的对应 SHA-256 配置。
 
